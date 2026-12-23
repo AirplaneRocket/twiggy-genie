@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +19,15 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:3000"
     INIT_DB: bool = True  # create tables + seed on startup
     RUN_BACKGROUND: bool = True  # order-status ticker
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def _driver(cls, v: str) -> str:
+        v = v.strip()
+        for prefix in ("postgresql://", "postgres://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
     @property
     def mcp_internal_url(self) -> str:
