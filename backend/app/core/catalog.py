@@ -22,19 +22,21 @@ def _distance(user: User, r: Restaurant) -> float:
 
 
 def restaurant_info(user: User, r: Restaurant) -> RestaurantInfo:
-    name, name_flagged = sanitize_name(r.name, r.id)
+    name, name_flagged = sanitize_name(r.name, f"Restaurant {r.id}")
+    cuisine, cuisine_flagged = sanitize_name(r.cuisine, "Unspecified")
     _, desc_flagged = sanitize_description(r.description)
     return RestaurantInfo(
-        id=r.id, name=name, city=r.city, cuisine=r.cuisine, rating=r.rating, is_open=r.is_open,
+        id=r.id, name=name, city=r.city, cuisine=cuisine, rating=r.rating, is_open=r.is_open,
         open_hours=r.open_hours, price_band=r.price_band, distance_km=round(_distance(user, r), 1),
-        content_flagged=desc_flagged or name_flagged,
+        content_flagged=desc_flagged or name_flagged or cuisine_flagged,
     )
 
 
 def dish_out(d: Dish, c: Constraints, km: float) -> DishOut:
     reasons = block_reasons(d, c)
+    name, flagged = sanitize_name(d.name, f"Dish {d.id}")
     return DishOut(
-        id=d.id, restaurant_id=d.restaurant_id, name=d.name, veg_type=d.veg_type, jain_friendly=d.jain_friendly,
+        id=d.id, restaurant_id=d.restaurant_id, name=name, content_flagged=flagged, veg_type=d.veg_type, jain_friendly=d.jain_friendly,
         spice_level=d.spice_level, allergens=list(d.allergens), price=d.price, prep_minutes=d.prep_minutes,
         rating=d.rating, eta_minutes=eta_minutes(d.prep_minutes, km), safe_for_you=not reasons,
         blocked_reasons=reasons,
@@ -86,7 +88,7 @@ def search_restaurants(db: Session, user: User, p: SearchParams) -> SearchResult
                     excluded.by_diet += 1
                 if len(excluded.examples) < 3:
                     excluded.examples.append(
-                        {"dish_id": d.id, "name": d.name, "restaurant_id": r.id, "reasons": out.blocked_reasons}
+                        {"dish_id": d.id, "name": out.name, "restaurant_id": r.id, "reasons": out.blocked_reasons}
                     )
                 continue
             if not r.is_open and not p.include_closed:

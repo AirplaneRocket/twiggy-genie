@@ -47,9 +47,9 @@ def sanitize_description(text: str) -> tuple[str, bool]:
     return (" ".join(kept) if flagged else norm), flagged
 
 
-def sanitize_name(name: str, restaurant_id: str) -> tuple[str, bool]:
-    """Restaurant names are shown to assistants; a flagged name is replaced, never partially kept."""
+def sanitize_name(name: str, placeholder: str) -> tuple[str, bool]:
+    """Short fields shown to assistants (names, cuisine): a flagged value is replaced, never partially kept."""
     clean, flagged = sanitize_description(name)
-    if flagged:
-        return f"Restaurant {restaurant_id}", True
+    if flagged or not clean:
+        return placeholder, True
     return re.sub(r"\s+", " ", clean), False

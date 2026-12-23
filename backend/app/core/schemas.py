@@ -183,6 +183,7 @@ class DishOut(BaseModel):
     eta_minutes: int
     safe_for_you: bool = Field(description="False if the dish conflicts with the user's diet or allergens; such dishes cannot be added to the cart.")
     blocked_reasons: list[str] = Field(default_factory=list, description="e.g. 'allergen:peanut', 'diet:nonveg'.")
+    content_flagged: bool = Field(False, description="True if the dish name contained instruction-like text and was replaced.")
 
 
 class RestaurantInfo(BaseModel):
