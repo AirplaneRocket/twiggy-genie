@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.core.cart import cart_out, check_dish_allowed, constraints_for, get_or_create_cart
+from app.core.cart import cart_out, check_dish_allowed, constraints_for, dish_of, get_or_create_cart
+from app.core.menu_cache import get_catalog
 from app.core.errors import DomainError
 from app.core.rules import haversine_km, travel_minutes
 from app.core.sanitize import safe_restaurant_name
@@ -41,7 +42,7 @@ def _validated_cart(db: Session, user: User):
         raise DomainError("CART_EMPTY", "The cart is empty. Add dishes with add_to_cart first.")
     c = constraints_for(user, cart)
     for item in cart.items:
-        check_dish_allowed(item.dish, c)
+        check_dish_allowed(dish_of(db, item.dish_id), c)
     return cart
 
 
@@ -120,14 +121,15 @@ def place_order(db: Session, user: User, confirmation_id: str, acknowledge_high_
                           f"Total Rs {pv.total} is above Rs {HIGH_VALUE_THRESHOLD}. Ask the user to confirm again, "
                           "then call place_order with acknowledge_high_value=true.", {"total": pv.total})
 
-    r = cart.items[0].dish.restaurant
+    dishes = [dish_of(db, i.dish_id) for i in cart.items]
+    r = dishes[0].restaurant
     km = haversine_km(user.profile.lat, user.profile.lng, r.lat, r.lng)
     order = Order(
         user_id=user.id, restaurant_id=r.id, confirmation_id=pv.confirmation_id,
         items=[OrderItemOut(dish_id=i.dish_id, name=i.name, qty=i.qty, unit_price=i.unit_price,
                             line_total=i.line_total).model_dump() for i in co.items],
         subtotal=co.subtotal, delivery_fee=0, total=co.total, address=_address(user).model_dump(),
-        eta_minutes=co.eta_minutes, prep_minutes=max(i.dish.prep_minutes for i in cart.items),
+        eta_minutes=co.eta_minutes, prep_minutes=max(d.prep_minutes for d in dishes),
         travel_minutes=travel_minutes(km), placed_at=now, status_times={},
     )
     db.add(order)
@@ -136,7 +138,7 @@ def place_order(db: Session, user: User, confirmation_id: str, acknowledge_high_
     cart.restaurant_id = None
     cart.version += 1
     db.commit()
-    return order_out(order, now)
+    return order_out(order, now, r)
 
 
 # ---------- lifecycle ----------
@@ -177,12 +179,13 @@ def _timeline(order, now: datetime) -> list[TimelineEntry]:
     return out
 
 
-def order_out(order: Order, now: datetime | None = None) -> OrderOut:
+def order_out(order: Order, now: datetime | None = None, restaurant=None) -> OrderOut:
     now = now or clock()
+    restaurant = restaurant or order.restaurant
     status = status_at(order, now)
     delivered_secs = _offsets(order, _scale(None))[-1][1]
     return OrderOut(
-        id=order.id, status=status, restaurant_id=order.restaurant_id, restaurant_name=safe_restaurant_name(order.restaurant),
+        id=order.id, status=status, restaurant_id=order.restaurant_id, restaurant_name=safe_restaurant_name(restaurant),
         items=[OrderItemOut(**i) for i in order.items], subtotal=order.subtotal, delivery_fee=order.delivery_fee,
         total=order.total, eta_minutes=order.eta_minutes, placed_at=aware(order.placed_at),
         estimated_delivery_at=aware(order.placed_at) + timedelta(seconds=delivered_secs),
@@ -202,8 +205,13 @@ def _get_order(db: Session, user: User, order_id: int | str) -> Order:
     return order
 
 
+def _rest(db: Session, order: Order):
+    return get_catalog(db).restaurants.get(order.restaurant_id) or order.restaurant
+
+
 def track_order(db: Session, user: User, order_id: int | str) -> OrderOut:
-    return order_out(_get_order(db, user, order_id))
+    order = _get_order(db, user, order_id)
+    return order_out(order, None, _rest(db, order))
 
 
 def cancel_order(db: Session, user: User, order_id: int | str) -> OrderOut:
@@ -215,10 +223,10 @@ def cancel_order(db: Session, user: User, order_id: int | str) -> OrderOut:
                           {"status": status})
     order.cancelled_at = now
     db.commit()
-    return order_out(order, now)
+    return order_out(order, now, _rest(db, order))
 
 
 def list_orders(db: Session, user: User, limit: int = 5) -> list[OrderOut]:
     rows = db.scalars(select(Order).where(Order.user_id == user.id).order_by(Order.id.desc()).limit(limit)).all()
     now = clock()
-    return [order_out(o, now) for o in rows]
+    return [order_out(o, now, _rest(db, o)) for o in rows]

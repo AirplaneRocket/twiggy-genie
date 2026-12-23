@@ -1,20 +1,21 @@
 """Per-user cart. Every add re-checks the user's diet, allergens and restaurant status."""
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.catalog import restaurant_info
 from app.core.errors import DomainError
 from app.core.rules import Constraints, block_reasons, haversine_km, stricter_diet, travel_minutes
 from app.core.sanitize import safe_dish_name, safe_restaurant_name
 from app.core.schemas import ActiveConstraints, CartItemOut, CartOut, ConstraintsOut, normalize_allergens
-from app.models import Cart, CartItem, Dish, User
+from app.core.menu_cache import DishRec, get_catalog
+from app.models import Cart, CartItem, User
 
 MAX_QTY = 20
 
 
 def get_or_create_cart(db: Session, user: User) -> Cart:
-    cart = db.scalar(select(Cart).where(Cart.user_id == user.id))
+    cart = db.scalar(select(Cart).where(Cart.user_id == user.id).options(selectinload(Cart.items)))
     if cart is None:
         cart = Cart(user_id=user.id, version=0, session_allergens=[], session_diet=None)
         db.add(cart)
@@ -26,7 +27,7 @@ def constraints_for(user: User, cart: Cart | None) -> Constraints:
     return Constraints.for_user(user.profile, cart)
 
 
-def check_dish_allowed(dish: Dish, c: Constraints) -> None:
+def check_dish_allowed(dish: DishRec, c: Constraints) -> None:
     """Raise the first guardrail a dish breaks. Used by cart, preview and place."""
     reasons = block_reasons(dish, c)
     name = safe_dish_name(dish)
@@ -52,8 +53,12 @@ def check_dish_allowed(dish: Dish, c: Constraints) -> None:
         )
 
 
-def _get_dish(db: Session, dish_id: str) -> Dish:
-    dish = db.get(Dish, dish_id.strip().upper())
+def dish_of(db: Session, dish_id: str) -> DishRec:
+    return get_catalog(db).dishes[dish_id]
+
+
+def _get_dish(db: Session, dish_id: str) -> DishRec:
+    dish = get_catalog(db).dishes.get(dish_id.strip().upper())
     if dish is None:
         raise DomainError("NOT_FOUND", f"Dish {dish_id} not found. Use get_menu to find valid dish ids.",
                           {"dish_id": dish_id})
@@ -67,11 +72,12 @@ def _check_qty(qty: int) -> None:
 
 def cart_out(db: Session, user: User, cart: Cart) -> CartOut:
     c = constraints_for(user, cart)
+    dishes = {i.dish_id: dish_of(db, i.dish_id) for i in cart.items}
     items = [
         CartItemOut(
-            dish_id=i.dish_id, name=safe_dish_name(i.dish), qty=i.qty,
-            unit_price=i.dish.price, line_total=i.dish.price * i.qty, allergens=list(i.dish.allergens),
-            veg_type=i.dish.veg_type,
+            dish_id=i.dish_id, name=safe_dish_name(dishes[i.dish_id]), qty=i.qty,
+            unit_price=dishes[i.dish_id].price, line_total=dishes[i.dish_id].price * i.qty,
+            allergens=list(dishes[i.dish_id].allergens), veg_type=dishes[i.dish_id].veg_type,
         )
         for i in cart.items
     ]
@@ -79,10 +85,10 @@ def cart_out(db: Session, user: User, cart: Cart) -> CartOut:
     eta = None
     name = None
     if cart.items:
-        r = cart.items[0].dish.restaurant
+        r = dishes[cart.items[0].dish_id].restaurant
         name = restaurant_info(user, r).name
         km = haversine_km(user.profile.lat, user.profile.lng, r.lat, r.lng)
-        eta = max(i.dish.prep_minutes for i in cart.items) + travel_minutes(km)
+        eta = max(d.prep_minutes for d in dishes.values()) + travel_minutes(km)
     return CartOut(
         restaurant_id=cart.restaurant_id if cart.items else None, restaurant_name=name, items=items,
         subtotal=subtotal, delivery_fee=0, total=subtotal, eta_minutes=eta, version=cart.version,
@@ -101,7 +107,7 @@ def add_to_cart(db: Session, user: User, dish_id: str, qty: int = 1, replace_car
     check_dish_allowed(dish, constraints_for(user, cart))
     if cart.items and cart.restaurant_id != dish.restaurant_id:
         if not replace_cart:
-            current = cart.items[0].dish.restaurant
+            current = dish_of(db, cart.items[0].dish_id).restaurant
             raise DomainError(
                 "CART_RESTAURANT_MISMATCH",
                 f"The cart has items from {restaurant_info(user, current).name}; a cart holds one restaurant. "
@@ -116,7 +122,7 @@ def add_to_cart(db: Session, user: User, dish_id: str, qty: int = 1, replace_car
     if line:
         line.qty = new_qty
     else:
-        cart.items.append(CartItem(dish_id=dish.id, qty=qty, dish=dish))
+        cart.items.append(CartItem(dish_id=dish.id, qty=qty))
     cart.restaurant_id = dish.restaurant_id
     _bump(cart)
     db.commit()
@@ -134,7 +140,7 @@ def update_cart_item(db: Session, user: User, dish_id: str, qty: int) -> CartOut
         cart.items.remove(line)
     else:
         _check_qty(qty)
-        check_dish_allowed(line.dish, constraints_for(user, cart))
+        check_dish_allowed(dish_of(db, line.dish_id), constraints_for(user, cart))
         line.qty = qty
     if not cart.items:
         cart.restaurant_id = None
@@ -159,5 +165,5 @@ def set_session_constraints(db: Session, user: User, allergens: list[str], diet:
     _bump(cart)
     db.commit()
     c = constraints_for(user, cart)
-    conflicting = [i.dish_id for i in cart.items if block_reasons(i.dish, c)]
+    conflicting = [i.dish_id for i in cart.items if block_reasons(dish_of(db, i.dish_id), c)]
     return ConstraintsOut(diet=c.diet, allergens=sorted(c.allergens), conflicting_items=conflicting)

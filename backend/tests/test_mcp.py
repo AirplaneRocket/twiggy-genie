@@ -173,3 +173,17 @@ async def test_trailing_slash_served_without_redirect(running):
         async with _factory() as c:
             r = await c.post("/mcp/", json=INIT_BODY, headers={**ACCEPT, "Authorization": f"Bearer {t}"})
         assert r.status_code == 200, r.status_code
+
+
+def test_token_cache_skips_db_and_expires(monkeypatch):
+    from app import mcp_server
+
+    calls = []
+    monkeypatch.setattr(mcp_server, "_resolve", lambda raw: calls.append(raw) or 42)
+    mcp_server._TOKEN_CACHE.clear()
+    assert mcp_server.cached_resolve("tok") == 42 and mcp_server.cached_resolve("tok") == 42
+    assert calls == ["tok"]
+    now = mcp_server.time.monotonic()
+    monkeypatch.setattr(mcp_server.time, "monotonic", lambda: now + mcp_server.TOKEN_CACHE_SECONDS + 1)
+    mcp_server.cached_resolve("tok")
+    assert calls == ["tok", "tok"]

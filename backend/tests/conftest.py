@@ -40,9 +40,16 @@ def db(SessionTest):
 
 @pytest.fixture(autouse=True)
 def _session_factory(SessionTest, monkeypatch):
+    from app.core.menu_cache import invalidate_catalog
     from app.db import sessions
 
+    from app.mcp_server import _TOKEN_CACHE
+
     monkeypatch.setattr(sessions, "factory", SessionTest)
+    invalidate_catalog()
+    _TOKEN_CACHE.clear()
+    yield
+    invalidate_catalog()
 
 
 @pytest.fixture

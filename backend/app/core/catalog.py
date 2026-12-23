@@ -3,13 +3,14 @@
 import re
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.core.errors import DomainError
 from app.core.rules import Constraints, block_reasons, eta_minutes, haversine_km, stricter_diet
 from app.core.sanitize import sanitize_description, sanitize_name
 from app.core.schemas import DishOut, ExcludedSummary, MenuOut, RestaurantHit, RestaurantInfo, SearchParams, SearchResult
-from app.models import Cart, Dish, Restaurant, User
+from app.core.menu_cache import DishRec, RestaurantRec, get_catalog, invalidate_catalog  # noqa: F401
+from app.models import Cart, User
 
 
 def user_constraints(db: Session, user: User) -> Constraints:
@@ -17,11 +18,11 @@ def user_constraints(db: Session, user: User) -> Constraints:
     return Constraints.for_user(user.profile, cart)
 
 
-def _distance(user: User, r: Restaurant) -> float:
+def _distance(user: User, r: RestaurantRec) -> float:
     return haversine_km(user.profile.lat, user.profile.lng, r.lat, r.lng)
 
 
-def restaurant_info(user: User, r: Restaurant) -> RestaurantInfo:
+def restaurant_info(user: User, r: RestaurantRec) -> RestaurantInfo:
     name, name_flagged = sanitize_name(r.name, f"Restaurant {r.id}")
     cuisine, cuisine_flagged = sanitize_name(r.cuisine, "Unspecified")
     _, desc_flagged = sanitize_description(r.description)
@@ -32,7 +33,7 @@ def restaurant_info(user: User, r: Restaurant) -> RestaurantInfo:
     )
 
 
-def dish_out(d: Dish, c: Constraints, km: float) -> DishOut:
+def dish_out(d: DishRec, c: Constraints, km: float) -> DishOut:
     reasons = block_reasons(d, c)
     name, flagged = sanitize_name(d.name, f"Dish {d.id}")
     return DishOut(
@@ -56,9 +57,7 @@ def search_restaurants(db: Session, user: User, p: SearchParams) -> SearchResult
     )
     city = p.city or user.profile.city
     tokens = _tokens(p.query)
-    restaurants = db.scalars(
-        select(Restaurant).where(Restaurant.city == city).options(selectinload(Restaurant.dishes))
-    ).all()
+    restaurants = get_catalog(db).by_city.get(city, [])
 
     excluded = ExcludedSummary()
     hits: list[RestaurantHit] = []
@@ -109,13 +108,13 @@ def search_restaurants(db: Session, user: User, p: SearchParams) -> SearchResult
 
 
 def get_menu(db: Session, user: User, restaurant_id: str, safe_only: bool = False) -> MenuOut:
-    r = db.get(Restaurant, restaurant_id.strip().upper())
+    r = get_catalog(db).restaurants.get(restaurant_id.strip().upper())
     if r is None:
         raise DomainError("NOT_FOUND", f"Restaurant {restaurant_id} not found. Use search_restaurants to find valid ids.",
                           {"restaurant_id": restaurant_id})
     c = user_constraints(db, user)
     km = _distance(user, r)
-    dishes = [dish_out(d, c, km) for d in sorted(r.dishes, key=lambda d: d.id)]
+    dishes = [dish_out(d, c, km) for d in r.dishes]
     if safe_only:
         dishes = [d for d in dishes if d.safe_for_you]
     return MenuOut(restaurant=restaurant_info(user, r), dishes=dishes)

@@ -1,7 +1,8 @@
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload, sessionmaker
 
 from app.config import get_settings
 
@@ -9,7 +10,8 @@ from app.config import get_settings
 def _make_engine(url: str):
     if url.startswith("sqlite"):
         return create_engine(url, connect_args={"check_same_thread": False})
-    return create_engine(url, pool_size=5, max_overflow=2, pool_pre_ping=True)
+    # No pre-ping: it costs a round trip per checkout. Recycle before poolers drop idle connections instead.
+    return create_engine(url, pool_size=5, max_overflow=2, pool_recycle=270)
 
 
 engine = _make_engine(get_settings().DATABASE_URL)
@@ -28,3 +30,10 @@ class _Holder:
 
 
 sessions = _Holder()
+
+
+def load_user(db: Session, user_id: int):
+    """User with profile in one query."""
+    from app.models import User
+
+    return db.scalar(select(User).where(User.id == user_id).options(joinedload(User.profile)))

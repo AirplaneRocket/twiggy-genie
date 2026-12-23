@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.schemas import CITY_CENTRES, ProfileIn, ProfileOut, UserOut
 from app.models import ApiToken, Profile, User, utcnow
@@ -80,12 +80,16 @@ def issue_token(db: Session, user_id: int, label: str = "web") -> str:
 def resolve_token(db: Session, raw: str) -> User | None:
     if not raw:
         return None
-    tok = db.scalar(select(ApiToken).where(ApiToken.token_hash == _sha256(raw)))
-    if tok is None or tok.revoked_at is not None:
+    row = db.execute(
+        select(User, ApiToken).join(ApiToken, ApiToken.user_id == User.id)
+        .where(ApiToken.token_hash == _sha256(raw)).options(joinedload(User.profile))
+    ).first()
+    if row is None:
         return None
-    if tok.expires_at is None or _aware(tok.expires_at) <= utcnow():
+    user, tok = row
+    if tok.revoked_at is not None or tok.expires_at is None or _aware(tok.expires_at) <= utcnow():
         return None
-    return db.get(User, tok.user_id)
+    return user
 
 
 def revoke_token(db: Session, raw: str) -> None:

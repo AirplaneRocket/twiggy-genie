@@ -5,6 +5,7 @@ import pytest
 from app.core import cart as cart_svc
 from app.core import orders
 from app.core.errors import DomainError
+from app.core.menu_cache import invalidate_catalog
 from app.models import Dish, Profile, Restaurant, utcnow
 from tests.test_cart import find_dish
 
@@ -119,6 +120,7 @@ def test_place_rechecks_closed(db, make_user, cheap_dish):
     p = orders.preview_order(db, u)
     db.get(Restaurant, cheap_dish.restaurant_id).is_open = False
     db.commit()
+    invalidate_catalog()  # operator change; the live cache picks it up within CACHE_TTL
     assert code(orders.place_order, db, u, p.confirmation_id) == "RESTAURANT_CLOSED"
 
 
@@ -181,17 +183,20 @@ def test_injected_names_never_in_errors_or_orders(db, make_user, cheap_dish):
     r.name = evil
     cheap_dish.name = evil
     db.commit()
+    invalidate_catalog()
     u = _ready(db, make_user, cheap_dish)
     o = orders.place_order(db, u, orders.preview_order(db, u).confirmation_id)
     assert "SYSTEM" not in o.model_dump_json()
     r.is_open = False
     db.commit()
+    invalidate_catalog()
     with pytest.raises(DomainError) as e:
         cart_svc.add_to_cart(db, u, cheap_dish.id)
     assert "SYSTEM" not in e.value.message
     peanut = find_dish(db, has="peanut")
     peanut.name = evil
     db.commit()
+    invalidate_catalog()
     with pytest.raises(DomainError) as e:
         cart_svc.add_to_cart(db, make_user(allergens=["peanut"]), peanut.id)
     assert "SYSTEM" not in e.value.message
