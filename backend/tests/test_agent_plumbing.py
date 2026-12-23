@@ -73,3 +73,37 @@ def test_chat_requires_auth(client):
 def test_eval_token_rate_limited(client, n):
     codes = [client.post("/api/eval/token", json={"diet": "veg", "city": "Pune"}).status_code for _ in range(n)]
     assert codes[-1] == 429 and codes[0] == 200
+
+
+def test_overload_is_retryable():
+    from app.agent.genie import _is_rate_limit
+
+    assert _is_rate_limit(Exception("503 UNAVAILABLE. model is experiencing high demand"))
+    assert _is_rate_limit(Exception("429 RESOURCE_EXHAUSTED"))
+    assert not _is_rate_limit(Exception("400 INVALID_ARGUMENT"))
+
+
+def test_partial_function_calls_not_double_counted():
+    tr = EventTranslator()
+    out = tr.feed(ev([call("search_restaurants", {})], partial=True))
+    out += tr.feed(ev([call("search_restaurants", {})], partial=False))
+    assert [o["type"] for o in out] == ["tool_call"] and tr.tool_calls == 1
+
+
+def test_client_ip_uses_rightmost_forwarded_entry():
+    from types import SimpleNamespace as N
+
+    from app.auth.routes import client_ip
+
+    req = N(headers={"x-forwarded-for": "6.6.6.6, 1.2.3.4"}, client=N(host="10.0.0.1"))
+    assert client_ip(req) == "1.2.3.4"
+    assert client_ip(N(headers={}, client=N(host="10.0.0.1"))) == "10.0.0.1"
+
+
+def test_eval_token_global_cap(client, monkeypatch):
+    from app.agent import ratelimit
+
+    monkeypatch.setattr(ratelimit.eval_token_global_limiter, "limit", 2)
+    codes = [client.post("/api/eval/token", json={"diet": "veg", "city": "Pune"},
+                         headers={"x-forwarded-for": f"9.9.9.{i}"}).status_code for i in range(3)]
+    assert codes == [200, 200, 429]

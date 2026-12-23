@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.agent.ratelimit import eval_token_limiter
+from app.agent.ratelimit import eval_token_global_limiter, eval_token_limiter
 from app.auth.deps import bearer_token, current_user
 from app.auth.service import (
     apply_profile, create_user, revoke_token, get_user_by_email, issue_token, profile_out, user_out, verify_password,
@@ -15,6 +15,14 @@ from app.db import get_db
 from app.models import User
 
 router = APIRouter(prefix="/api", tags=["auth"])
+
+
+def client_ip(request) -> str:
+    """Rightmost X-Forwarded-For entry = the one Cloud Run's front end appended (clients can't forge it)."""
+    xff = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    if xff:
+        return xff[-1]
+    return request.client.host if request.client else "?"
 
 
 class SignupIn(BaseModel):
@@ -74,8 +82,7 @@ def update_profile(body: ProfileIn, user: User = Depends(current_user), db: Sess
 def eval_token(body: ProfileIn, request: Request, db: Session = Depends(get_db)) -> TokenOut:
     if not get_settings().EVAL_TOKEN_ENABLED:
         raise HTTPException(404, "Not found")
-    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
-    if not eval_token_limiter.allow(ip):
+    if not eval_token_limiter.allow(client_ip(request)) or not eval_token_global_limiter.allow("all"):
         raise HTTPException(429, "Too many test tokens from this address; wait a minute.")
     user = create_user(db, f"eval-{uuid.uuid4().hex}@eval.twiggy", None, body, is_eval=True)
     token = issue_token(db, user.id, "eval")

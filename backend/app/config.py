@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     PORT: int = 8000
     PUBLIC_BASE_URL: str = "http://localhost:8000"
     MCP_INTERNAL_URL: str = ""  # defaults to http://127.0.0.1:{PORT}/mcp
-    MODEL_TEXT: str = "gemini-2.5-flash"
+    MODEL_TEXT: str = "gemini-3.5-flash-lite"
     MODEL_LIVE: str = ""
     CORS_ORIGINS: str = "http://localhost:3000"
     INIT_DB: bool = True  # create tables + seed on startup

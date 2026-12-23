@@ -23,6 +23,9 @@ class RateLimiter:
             if len(q) >= self.limit:
                 return False
             q.append(now)
+            if len(self._hits) > 50_000:  # evict empty/old buckets
+                for k in [k for k, v in self._hits.items() if not v or now - v[-1] >= self.window]:
+                    del self._hits[k]
             return True
 
     def reset(self) -> None:
@@ -36,5 +39,6 @@ def reset_all() -> None:
 
 
 eval_token_limiter = RateLimiter(30)
+eval_token_global_limiter = RateLimiter(300)
 chat_user_limiter = RateLimiter(10)
 chat_global_limiter = RateLimiter(60)

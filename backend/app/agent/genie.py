@@ -76,7 +76,8 @@ class EventTranslator:
 
     def feed(self, event: Any) -> list[dict]:
         out: list[dict] = []
-        for fc in event.get_function_calls() or []:
+        # SSE streaming repeats function calls in partial and final events; count the final ones only.
+        for fc in ([] if getattr(event, "partial", False) else event.get_function_calls() or []):
             self.tool_calls += 1
             out.append({"type": "tool_call", "name": fc.name, "args": dict(fc.args or {})})
         for fr in event.get_function_responses() or []:
@@ -170,7 +171,8 @@ class Genie:
 
 def _is_rate_limit(e: Exception) -> bool:
     s = f"{type(e).__name__} {e}"
-    return "429" in s or "RESOURCE_EXHAUSTED" in s or "rate" in s.lower() and "limit" in s.lower()
+    return any(k in s for k in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE")) or (
+        "rate" in s.lower() and "limit" in s.lower())
 
 
 def _friendly(e: Exception) -> str:
