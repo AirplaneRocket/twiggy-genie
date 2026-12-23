@@ -72,7 +72,10 @@ export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.localStorage.getItem(TOKEN_KEY);
 }
+/** Any change of token (sign in, sign out, expiry) also drops the tab's chat session and transcript. */
 export function setToken(t: string | null) {
+  window.sessionStorage.removeItem("twiggy_session");
+  window.sessionStorage.removeItem("twiggy_msgs");
   if (t) window.localStorage.setItem(TOKEN_KEY, t);
   else window.localStorage.removeItem(TOKEN_KEY);
 }
