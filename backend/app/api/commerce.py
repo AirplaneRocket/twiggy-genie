@@ -4,8 +4,11 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.auth.deps import current_user
+from app.core import cart as cart_svc
 from app.core import catalog
-from app.core.schemas import MenuOut, SearchParams, SearchResult
+from app.core.schemas import (
+    AddItemIn, CartOut, ConstraintsIn, ConstraintsOut, MenuOut, SearchParams, SearchResult, UpdateItemIn,
+)
 from app.db import get_db
 from app.models import User
 
@@ -25,3 +28,28 @@ def search(
 def menu(restaurant_id: str, safe_only: bool = False, user: User = Depends(current_user),
          db: Session = Depends(get_db)) -> MenuOut:
     return catalog.get_menu(db, user, restaurant_id, safe_only)
+
+
+# ---------- cart ----------
+
+
+@router.get("/cart", response_model=CartOut)
+def get_cart(user: User = Depends(current_user), db: Session = Depends(get_db)) -> CartOut:
+    return cart_svc.view_cart(db, user)
+
+
+@router.post("/cart/items", response_model=CartOut)
+def add_item(body: AddItemIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> CartOut:
+    return cart_svc.add_to_cart(db, user, body.dish_id, body.quantity, body.replace_cart)
+
+
+@router.patch("/cart/items/{dish_id}", response_model=CartOut)
+def update_item(dish_id: str, body: UpdateItemIn, user: User = Depends(current_user),
+                db: Session = Depends(get_db)) -> CartOut:
+    return cart_svc.update_cart_item(db, user, dish_id, body.quantity)
+
+
+@router.post("/cart/constraints", response_model=ConstraintsOut)
+def set_constraints(body: ConstraintsIn, user: User = Depends(current_user),
+                    db: Session = Depends(get_db)) -> ConstraintsOut:
+    return cart_svc.set_session_constraints(db, user, list(body.allergens), body.diet)

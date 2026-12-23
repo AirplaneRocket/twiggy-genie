@@ -220,3 +220,64 @@ class SearchResult(BaseModel):
 class MenuOut(BaseModel):
     restaurant: RestaurantInfo
     dishes: list[DishOut]
+
+
+# ---------- cart ----------
+
+
+class CartItemOut(BaseModel):
+    dish_id: str
+    name: str
+    qty: int
+    unit_price: int
+    line_total: int
+    allergens: list[str]
+    veg_type: str
+
+
+class ActiveConstraints(BaseModel):
+    diet: Diet
+    allergens: list[str]
+
+
+class CartOut(BaseModel):
+    restaurant_id: str | None
+    restaurant_name: str | None
+    items: list[CartItemOut]
+    subtotal: int
+    delivery_fee: int = 0
+    total: int
+    eta_minutes: int | None
+    version: int
+    active_constraints: ActiveConstraints
+
+
+class ConstraintsOut(BaseModel):
+    diet: Diet
+    allergens: list[str]
+    conflicting_items: list[str] = Field(default_factory=list, description="Dish ids already in the cart that now conflict; remove or replace them before ordering.")
+
+
+class AddItemIn(BaseModel):
+    dish_id: str
+    quantity: int = Field(1, ge=1, le=20)
+    replace_cart: bool = False
+
+
+class UpdateItemIn(BaseModel):
+    quantity: int = Field(ge=0, le=20)
+
+
+class ConstraintsIn(BaseModel):
+    allergens: list[Allergen] = Field(default_factory=list)
+    diet: Diet | None = None
+
+    @field_validator("allergens", mode="before")
+    @classmethod
+    def _a(cls, v: Any) -> list[str]:
+        return normalize_allergens(v)
+
+    @field_validator("diet", mode="before")
+    @classmethod
+    def _d(cls, v: Any) -> Any:
+        return None if v in (None, "") else normalize_diet(str(v))
