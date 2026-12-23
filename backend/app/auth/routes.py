@@ -1,12 +1,12 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.auth.deps import current_user
+from app.auth.deps import bearer_token, current_user
 from app.auth.service import (
-    apply_profile, create_user, get_user_by_email, issue_token, profile_out, user_out, verify_password,
+    apply_profile, create_user, revoke_token, get_user_by_email, issue_token, profile_out, user_out, verify_password,
 )
 from app.config import get_settings
 from app.core.schemas import ProfileIn, ProfileOut, TokenOut, UserOut
@@ -41,11 +41,19 @@ def signup(body: SignupIn, db: Session = Depends(get_db)) -> TokenOut:
 @router.post("/auth/login", response_model=TokenOut)
 def login(body: LoginIn, db: Session = Depends(get_db)) -> TokenOut:
     user = get_user_by_email(db, body.email)
-    if user is None or not verify_password(user.password_hash, body.password):
+    password_ok = verify_password(user.password_hash if user else None, body.password)
+    if user is None or not password_ok:
         raise HTTPException(401, "Invalid email or password")
     token = issue_token(db, user.id, "web")
     db.commit()
     return TokenOut(token=token)
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)) -> Response:
+    revoke_token(db, bearer_token(request) or "")
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/me", response_model=UserOut)

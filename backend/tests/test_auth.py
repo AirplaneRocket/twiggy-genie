@@ -70,3 +70,32 @@ def test_tokens_stored_hashed(db, client):
     t = _eval(client, diet="veg", city="Pune")
     hashes = [row.token_hash for row in db.query(ApiToken).all()]
     assert hashes and t not in hashes
+
+
+def test_tokens_expire(db, client):
+    from datetime import timedelta
+
+    from app.models import utcnow
+
+    t = _eval(client, diet="veg", city="Pune")
+    row = db.query(ApiToken).one()
+    assert row.expires_at is not None
+    row.expires_at = utcnow() - timedelta(seconds=1)
+    db.commit()
+    assert _me(client, t).status_code == 401
+
+
+def test_logout_revokes(client):
+    t = _eval(client, diet="veg", city="Pune")
+    assert client.post("/api/auth/logout", headers={"Authorization": f"Bearer {t}"}).status_code == 204
+    assert _me(client, t).status_code == 401
+
+
+def test_login_unknown_email_still_hashes(client, monkeypatch):
+    from app.auth import service
+
+    calls = []
+    real = service._argon_verify
+    monkeypatch.setattr(service, "_argon_verify", lambda h, p: calls.append(1) or real(h, p))
+    r = client.post("/api/auth/login", json={"email": "nobody@example.com", "password": "whatever1"})
+    assert r.status_code == 401 and calls == [1]

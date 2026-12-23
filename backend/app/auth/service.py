@@ -1,6 +1,6 @@
 import hashlib
 import secrets
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -11,21 +11,25 @@ from app.core.schemas import CITY_CENTRES, ProfileIn, ProfileOut, UserOut
 from app.models import ApiToken, Profile, User, utcnow
 
 _ph = PasswordHasher()
+_DUMMY_HASH = _ph.hash("twiggy-dummy-password")
+TOKEN_TTL = {"web": timedelta(days=30), "eval": timedelta(days=7)}
 
 
 def hash_password(password: str) -> str:
     return _ph.hash(password)
 
 
-def verify_password(password_hash: str | None, password: str) -> bool:
-    if not password_hash:
-        return False
+def _argon_verify(password_hash: str, password: str) -> bool:
     try:
         return _ph.verify(password_hash, password)
-    except VerifyMismatchError:
+    except (VerifyMismatchError, Exception):
         return False
-    except Exception:
-        return False
+
+
+def verify_password(password_hash: str | None, password: str) -> bool:
+    """Always runs exactly one Argon2 verification, so timing doesn't reveal unknown emails."""
+    ok = _argon_verify(password_hash or _DUMMY_HASH, password)
+    return ok and password_hash is not None
 
 
 def _sha256(raw: str) -> str:
@@ -67,7 +71,8 @@ def get_user_by_email(db: Session, email: str) -> User | None:
 
 def issue_token(db: Session, user_id: int, label: str = "web") -> str:
     raw = secrets.token_urlsafe(32)
-    db.add(ApiToken(user_id=user_id, token_hash=_sha256(raw), label=label))
+    ttl = TOKEN_TTL.get(label, TOKEN_TTL["web"])
+    db.add(ApiToken(user_id=user_id, token_hash=_sha256(raw), label=label, expires_at=utcnow() + ttl))
     db.flush()
     return raw
 
@@ -78,14 +83,19 @@ def resolve_token(db: Session, raw: str) -> User | None:
     tok = db.scalar(select(ApiToken).where(ApiToken.token_hash == _sha256(raw)))
     if tok is None or tok.revoked_at is not None:
         return None
-    if tok.expires_at is not None and _aware(tok.expires_at) < utcnow():
+    if tok.expires_at is None or _aware(tok.expires_at) <= utcnow():
         return None
     return db.get(User, tok.user_id)
 
 
-def _aware(dt: datetime) -> datetime:
-    from datetime import UTC
+def revoke_token(db: Session, raw: str) -> None:
+    tok = db.scalar(select(ApiToken).where(ApiToken.token_hash == _sha256(raw)))
+    if tok is not None and tok.revoked_at is None:
+        tok.revoked_at = utcnow()
+        db.flush()
 
+
+def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
