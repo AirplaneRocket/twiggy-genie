@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.core.errors import DomainError
 from app.core.simulator import run_ticker
 from app.db import SessionLocal, engine
+from app.mcp_server import BearerAuthMiddleware, build_mcp, mcp_asgi
 
 
 def init_db() -> None:
@@ -30,9 +31,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     if settings.INIT_DB:
         init_db()
     ticker = asyncio.create_task(run_ticker(SessionLocal)) if settings.RUN_BACKGROUND else None
+    mcp = build_mcp()
+    mcp_asgi.inner = BearerAuthMiddleware(mcp.streamable_http_app())
     try:
-        yield
+        async with mcp.session_manager.run():
+            yield
     finally:
+        mcp_asgi.inner = None
         if ticker:
             ticker.cancel()
 
@@ -55,3 +60,7 @@ async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
 @app.get("/healthz")
 def healthz() -> dict:
     return {"ok": True}
+
+
+# Registered last: serves exactly /mcp (no /mcp -> /mcp/ redirect); unmatched paths fall through to it.
+app.mount("/", mcp_asgi)
