@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.errors import DomainError
 from app.core.rules import Constraints, block_reasons, eta_minutes, haversine_km, stricter_diet
-from app.core.sanitize import sanitize_description
+from app.core.sanitize import sanitize_description, sanitize_name
 from app.core.schemas import DishOut, ExcludedSummary, MenuOut, RestaurantHit, RestaurantInfo, SearchParams, SearchResult
 from app.models import Cart, Dish, Restaurant, User
 
@@ -22,7 +22,7 @@ def _distance(user: User, r: Restaurant) -> float:
 
 
 def restaurant_info(user: User, r: Restaurant) -> RestaurantInfo:
-    name, name_flagged = sanitize_description(r.name)
+    name, name_flagged = sanitize_name(r.name, r.id)
     _, desc_flagged = sanitize_description(r.description)
     return RestaurantInfo(
         id=r.id, name=name, city=r.city, cuisine=r.cuisine, rating=r.rating, is_open=r.is_open,

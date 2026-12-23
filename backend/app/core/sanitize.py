@@ -20,7 +20,7 @@ _PATTERNS = [
     r"system prompt",
 ]
 _RX = [re.compile(p, re.IGNORECASE | re.MULTILINE) for p in _PATTERNS]
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|[\r\n\u2028\u2029]+")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|[\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029]+")
 
 
 def normalize_text(text: str) -> str:
@@ -38,7 +38,18 @@ def sanitize_description(text: str) -> tuple[str, bool]:
     if not text:
         return "", False
     norm = normalize_text(text).strip()
+    collapsed = re.sub(r"\s+", " ", norm)
+    if any(rx.search(collapsed) for rx in _RX) and not any(_bad(x) for x in _SENTENCE_SPLIT.split(norm)):
+        return "", True  # instruction spread across fragments: drop it all
     sentences = [s for s in _SENTENCE_SPLIT.split(norm) if s.strip()]
     kept = [s for s in sentences if not _bad(s)]
     flagged = len(kept) != len(sentences)
     return (" ".join(kept) if flagged else norm), flagged
+
+
+def sanitize_name(name: str, restaurant_id: str) -> tuple[str, bool]:
+    """Restaurant names are shown to assistants; a flagged name is replaced, never partially kept."""
+    clean, flagged = sanitize_description(name)
+    if flagged:
+        return f"Restaurant {restaurant_id}", True
+    return re.sub(r"\s+", " ", clean), False
