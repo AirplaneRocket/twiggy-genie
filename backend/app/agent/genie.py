@@ -17,7 +17,7 @@ from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
 from google.genai import types
 
 from app.agent.guard import after_tool, before_tool
-from app.agent.lexicon import is_affirmative
+from app.agent.lexicon import detect_language, is_affirmative
 from app.agent.prompt import INSTRUCTION
 from app.config import get_settings
 
@@ -106,6 +106,29 @@ class EventTranslator:
         return out
 
 
+_LANG_HINT = {
+    "english": "(System note: reply in English.)",
+    "hinglish": "(System note: the user wrote in Hinglish; reply in Hinglish, i.e. Hindi words in Latin script.)",
+    "hindi": "(System note: the user wrote in Hindi; reply in Hindi.)",
+}
+
+
+def user_message(text: str) -> types.Content:
+    """The user's text plus a code-detected language hint (small models follow it far more reliably)."""
+    return types.Content(role="user", parts=[types.Part(text=text), types.Part(text=_LANG_HINT[detect_language(text)])])
+
+
+def build_agent(toolset) -> LlmAgent:
+    s = get_settings()
+    retry = types.HttpRetryOptions(attempts=5, initial_delay=2.0, max_delay=20.0, http_status_codes=[429, 500, 503])
+    return LlmAgent(
+        name="genie", model=s.MODEL_TEXT, instruction=INSTRUCTION, tools=[toolset] if toolset else [],
+        before_tool_callback=before_tool, after_tool_callback=after_tool,
+        generate_content_config=types.GenerateContentConfig(
+            temperature=0.2, http_options=types.HttpOptions(retry_options=retry, timeout=60_000)),
+    )
+
+
 class Genie:
     def __init__(self) -> None:
         s = get_settings()
@@ -117,10 +140,7 @@ class Genie:
             header_provider=lambda ctx: {"Authorization": f"Bearer {_TOKENS.get(ctx.session.id, '')}"},
             tool_list_cache_ttl_seconds=600,
         )
-        self.agent = LlmAgent(
-            name="genie", model=s.MODEL_TEXT, instruction=INSTRUCTION, tools=[self.toolset],
-            before_tool_callback=before_tool, after_tool_callback=after_tool,
-        )
+        self.agent = build_agent(self.toolset)
         self.sessions = InMemorySessionService()
         self.runner = Runner(app_name=APP_NAME, agent=self.agent, session_service=self.sessions)
 
@@ -140,7 +160,7 @@ class Genie:
         _TOKENS[sess.id] = token
         yield {"type": "session", "session_id": sess.id}
         delta = turn_state_delta(dict(sess.state), text)
-        msg = types.Content(role="user", parts=[types.Part(text=text)])
+        msg = user_message(text)
         tr = EventTranslator()
         for attempt in range(4):
             emitted = False

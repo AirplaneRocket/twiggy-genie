@@ -41,3 +41,26 @@ def is_affirmative(text: str) -> bool:
     if not toks or any(t in _EDIT for t in toks):
         return False
     return all(t in _STRONG or t in _FILLER for t in toks) and any(t in _STRONG for t in toks)
+
+
+_HINDI_WORDS = {
+    "kuch", "kuchh", "chahiye", "chaiye", "mujhe", "muje", "hai", "hain", "ke", "ka", "ki", "ko", "andar", "liye",
+    "karo", "kar", "do", "dena", "dedo", "haan", "nahi", "nahin", "accha", "acha", "achha", "sa", "wala", "wali",
+    "bhai", "yaar", "aur", "bhi", "mein", "me", "se", "tak", "jaldi", "khana", "khaana", "thoda", "zyada", "kam",
+    "bahut", "bohot", "abhi", "kya", "kaun", "kitna", "chalega", "theek", "thik", "batao", "dikhao", "lao",
+    "mangao", "mangwa", "bhejo", "hum", "humein", "mera", "meri", "apna", "teekha", "tikha", "mirchi",
+}
+# English words that collide with romanised Hindi; never count them as Hindi on their own
+_AMBIGUOUS = {"do", "me", "se", "ka", "ki", "sa", "hai", "bhi", "kar", "ko", "mein"}
+
+
+def detect_language(text: str) -> str:
+    """'hindi' (Devanagari), 'hinglish' (romanised Hindi words), else 'english'."""
+    if re.search(r"[\u0900-\u097F]", text):
+        return "hindi"
+    toks = re.findall(r"[a-z]+", text.lower())
+    strong = [t for t in toks if t in _HINDI_WORDS and t not in _AMBIGUOUS]
+    weak = [t for t in toks if t in _AMBIGUOUS]
+    if strong or len(weak) >= 2:
+        return "hinglish"
+    return "english"

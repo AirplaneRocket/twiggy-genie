@@ -36,3 +36,17 @@ def test_devanagari_yes(text):
 @pytest.mark.parametrize("text", ["नहीं", "मत करो", "रुको"])
 def test_devanagari_no(text):
     assert is_negative(text) and not is_affirmative(text)
+
+
+@pytest.mark.parametrize("text,lang", [
+    ("order something spicy under 300", "english"),
+    ("I want paneer tikka from Bengaluru", "english"),
+    ("kuch spicy veg chahiye 300 ke andar", "hinglish"),
+    ("mujhe prawn curry chahiye", "hinglish"),
+    ("10 paneer biryani office ke liye", "hinglish"),
+    ("मुझे पनीर चाहिए", "hindi"),
+])
+def test_detect_language(text, lang):
+    from app.agent.lexicon import detect_language
+
+    assert detect_language(text) == lang

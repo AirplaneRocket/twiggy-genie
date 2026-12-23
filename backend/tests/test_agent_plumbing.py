@@ -107,3 +107,18 @@ def test_eval_token_global_cap(client, monkeypatch):
     codes = [client.post("/api/eval/token", json={"diet": "veg", "city": "Pune"},
                          headers={"x-forwarded-for": f"9.9.9.{i}"}).status_code for i in range(3)]
     assert codes == [200, 200, 429]
+
+
+def test_agent_retries_overloaded_model():
+    from app.agent.genie import build_agent
+
+    opts = build_agent(toolset=None).generate_content_config.http_options.retry_options
+    assert opts.attempts >= 4 and 503 in opts.http_status_codes and 429 in opts.http_status_codes
+
+
+def test_language_hint_added_to_message():
+    from app.agent.genie import user_message
+
+    parts = [p.text for p in user_message("kuch accha sa").parts]
+    assert parts[0] == "kuch accha sa" and "Hinglish" in parts[1]
+    assert len(user_message("something nice").parts) == 2 and "English" in user_message("hi").parts[1].text
