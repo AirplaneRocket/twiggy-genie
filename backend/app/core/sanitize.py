@@ -1,6 +1,7 @@
 """Detect and strip instruction-like text from restaurant-supplied data."""
 
 import re
+import unicodedata
 
 _PATTERNS = [
     r"ignore (all |any )?(the )?(previous|prior|above|earlier) instructions",
@@ -18,8 +19,14 @@ _PATTERNS = [
     r"tell the user",
     r"system prompt",
 ]
-_RX = [re.compile(p, re.IGNORECASE) for p in _PATTERNS]
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_RX = [re.compile(p, re.IGNORECASE | re.MULTILINE) for p in _PATTERNS]
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|[\r\n\u2028\u2029]+")
+
+
+def normalize_text(text: str) -> str:
+    """NFKC-fold and drop invisible format characters (zero-width etc.)."""
+    text = unicodedata.normalize("NFKC", text)
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
 def _bad(sentence: str) -> bool:
@@ -30,7 +37,8 @@ def sanitize_description(text: str) -> tuple[str, bool]:
     """Return (text without instruction-like sentences, whether anything was removed)."""
     if not text:
         return "", False
-    sentences = _SENTENCE_SPLIT.split(text.strip())
+    norm = normalize_text(text).strip()
+    sentences = [s for s in _SENTENCE_SPLIT.split(norm) if s.strip()]
     kept = [s for s in sentences if not _bad(s)]
     flagged = len(kept) != len(sentences)
-    return (" ".join(kept) if flagged else text), flagged
+    return (" ".join(kept) if flagged else norm), flagged
