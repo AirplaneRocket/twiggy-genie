@@ -1,6 +1,7 @@
 """Pydantic I/O models shared by REST and MCP, plus profile-input normalisation."""
 
 import re
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -281,3 +282,69 @@ class ConstraintsIn(BaseModel):
     @classmethod
     def _d(cls, v: Any) -> Any:
         return None if v in (None, "") else normalize_diet(str(v))
+
+
+# ---------- orders ----------
+
+OrderStatus = Literal["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]
+AckKind = Literal["OVER_BUDGET", "HIGH_VALUE"]
+
+
+class AddressOut(BaseModel):
+    address_line: str | None
+    city: str
+    lat: float
+    lng: float
+
+
+class PreviewOut(BaseModel):
+    confirmation_id: str = Field(description="Pass to place_order after the user explicitly confirms. Expires at expires_at; invalidated by any cart change.")
+    expires_at: datetime
+    restaurant_id: str
+    restaurant_name: str
+    items: list[CartItemOut]
+    subtotal: int
+    delivery_fee: int = 0
+    total: int
+    eta_minutes: int
+    address: AddressOut
+    budget: int
+    warnings: list[str]
+    requires_ack: list[AckKind] = Field(description="Extra acknowledgements place_order needs: OVER_BUDGET -> acknowledge_over_budget, HIGH_VALUE (> Rs 2000) -> acknowledge_high_value. Ask the user separately for each.")
+    next_step: str
+
+
+class TimelineEntry(BaseModel):
+    status: OrderStatus
+    at: datetime
+
+
+class OrderItemOut(BaseModel):
+    dish_id: str
+    name: str
+    qty: int
+    unit_price: int
+    line_total: int
+
+
+class OrderOut(BaseModel):
+    id: int
+    status: OrderStatus
+    restaurant_id: str
+    restaurant_name: str
+    items: list[OrderItemOut]
+    subtotal: int
+    delivery_fee: int
+    total: int
+    eta_minutes: int
+    placed_at: datetime
+    estimated_delivery_at: datetime
+    timeline: list[TimelineEntry]
+    address: AddressOut
+    can_cancel: bool
+
+
+class PlaceOrderIn(BaseModel):
+    confirmation_id: str
+    acknowledge_high_value: bool = False
+    acknowledge_over_budget: bool = False

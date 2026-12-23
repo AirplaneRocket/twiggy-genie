@@ -1,13 +1,19 @@
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+import os
 
-from app.db import get_db
-from app.main import app
-from app.models import Base
-from app.seed import DATA_DIR, seed
+os.environ.setdefault("INIT_DB", "false")
+os.environ.setdefault("RUN_BACKGROUND", "false")
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from app.db import get_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Base  # noqa: E402
+from app.seed import DATA_DIR, seed  # noqa: E402
 
 
 @pytest.fixture

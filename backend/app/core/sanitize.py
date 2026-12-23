@@ -53,3 +53,11 @@ def sanitize_name(name: str, placeholder: str) -> tuple[str, bool]:
     if flagged or not clean:
         return placeholder, True
     return re.sub(r"\s+", " ", clean), False
+
+
+def safe_dish_name(dish) -> str:
+    return sanitize_name(dish.name, f"Dish {dish.id}")[0]
+
+
+def safe_restaurant_name(restaurant) -> str:
+    return sanitize_name(restaurant.name, f"Restaurant {restaurant.id}")[0]

@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     MODEL_TEXT: str = "gemini-2.5-flash"
     MODEL_LIVE: str = ""
     CORS_ORIGINS: str = "http://localhost:3000"
+    INIT_DB: bool = True  # create tables + seed on startup
+    RUN_BACKGROUND: bool = True  # order-status ticker
 
     @property
     def mcp_internal_url(self) -> str:

@@ -1,13 +1,50 @@
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.commerce import router as commerce_router
+from app.api.events import router as events_router
 from app.auth.routes import router as auth_router
+from app.config import get_settings
 from app.core.errors import DomainError
+from app.core.simulator import run_ticker
+from app.db import SessionLocal, engine
 
-app = FastAPI(title="Twiggy API")
+
+def init_db() -> None:
+    from app.models import Base
+    from app.seed import seed
+
+    Base.metadata.create_all(engine)
+    with SessionLocal() as s:
+        seed(s)
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    if settings.INIT_DB:
+        init_db()
+    ticker = asyncio.create_task(run_ticker(SessionLocal)) if settings.RUN_BACKGROUND else None
+    try:
+        yield
+    finally:
+        if ticker:
+            ticker.cancel()
+
+
+app = FastAPI(title="Twiggy API", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware, allow_origins=get_settings().cors_origins, allow_credentials=False,
+    allow_methods=["*"], allow_headers=["Authorization", "Content-Type"],
+)
 app.include_router(auth_router)
 app.include_router(commerce_router)
+app.include_router(events_router)
 
 
 @app.exception_handler(DomainError)

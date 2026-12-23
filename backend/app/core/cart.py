@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.catalog import restaurant_info
 from app.core.errors import DomainError
 from app.core.rules import Constraints, block_reasons, haversine_km, stricter_diet, travel_minutes
-from app.core.sanitize import sanitize_name
+from app.core.sanitize import safe_dish_name, safe_restaurant_name
 from app.core.schemas import ActiveConstraints, CartItemOut, CartOut, ConstraintsOut, normalize_allergens
 from app.models import Cart, CartItem, Dish, User
 
@@ -29,24 +29,25 @@ def constraints_for(user: User, cart: Cart | None) -> Constraints:
 def check_dish_allowed(dish: Dish, c: Constraints) -> None:
     """Raise the first guardrail a dish breaks. Used by cart, preview and place."""
     reasons = block_reasons(dish, c)
+    name = safe_dish_name(dish)
     allergen = [r.split(":", 1)[1] for r in reasons if r.startswith("allergen:")]
     if allergen:
         raise DomainError(
             "ALLERGEN_CONFLICT",
-            f"{dish.name} ({dish.id}) contains {', '.join(allergen)}, which this user must avoid. "
+            f"{name} ({dish.id}) contains {', '.join(allergen)}, which this user must avoid. "
             "Do not add it; suggest a dish without these allergens instead.",
             {"dish_id": dish.id, "allergens": allergen},
         )
     if reasons:
         raise DomainError(
             "DIET_CONFLICT",
-            f"{dish.name} ({dish.id}) is not suitable for a {c.diet} diet. Suggest a {c.diet}-friendly dish instead.",
+            f"{name} ({dish.id}) is not suitable for a {c.diet} diet. Suggest a {c.diet}-friendly dish instead.",
             {"dish_id": dish.id, "diet": c.diet, "veg_type": dish.veg_type, "jain_friendly": dish.jain_friendly},
         )
     if not dish.restaurant.is_open:
         raise DomainError(
             "RESTAURANT_CLOSED",
-            f"{dish.restaurant.name} is closed and cannot take orders. Suggest an open restaurant instead.",
+            f"{safe_restaurant_name(dish.restaurant)} is closed and cannot take orders. Suggest an open restaurant instead.",
             {"restaurant_id": dish.restaurant_id},
         )
 
@@ -68,7 +69,7 @@ def cart_out(db: Session, user: User, cart: Cart) -> CartOut:
     c = constraints_for(user, cart)
     items = [
         CartItemOut(
-            dish_id=i.dish_id, name=sanitize_name(i.dish.name, f"Dish {i.dish_id}")[0], qty=i.qty,
+            dish_id=i.dish_id, name=safe_dish_name(i.dish), qty=i.qty,
             unit_price=i.dish.price, line_total=i.dish.price * i.qty, allergens=list(i.dish.allergens),
             veg_type=i.dish.veg_type,
         )
