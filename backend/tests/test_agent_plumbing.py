@@ -122,3 +122,14 @@ def test_language_hint_added_to_message():
     parts = [p.text for p in user_message("kuch accha sa").parts]
     assert parts[0] == "kuch accha sa" and "Hinglish" in parts[1]
     assert len(user_message("something nice").parts) == 2 and "English" in user_message("hi").parts[1].text
+
+
+def test_tool_summaries_read_plainly():
+    from app.agent.genie import _summary
+
+    prev = {"structuredContent": {"confirmation_id": "c1", "total": 272, "requires_ack": []}}
+    assert _summary(prev) == (True, "₹272, waiting for your yes")
+    ack = {"structuredContent": {"confirmation_id": "c1", "total": 2400, "requires_ack": ["HIGH_VALUE"]}}
+    assert _summary(ack) == (True, "₹2,400, needs a second yes (high value)")
+    assert _summary({"structuredContent": {"results": [1]}}) == (True, "1 restaurant")
+    assert _summary({"structuredContent": {"items": [1, 2], "total": 500}}) == (True, "2 items, ₹500")

@@ -17,3 +17,4 @@ evals/results/*.raw.json
 # superpowers scratch
 .superpowers/
 *.db
+.playwright-mcp/

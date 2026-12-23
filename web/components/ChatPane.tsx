@@ -1,0 +1,228 @@
+"use client";
+
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Cart } from "@/lib/api";
+import { SSEEvent, streamChat } from "@/lib/sse";
+import { Markdown } from "@/lib/markdown";
+import { ToolCallRow, ToolSeg } from "./ToolCallRow";
+
+type TextSeg = { kind: "text"; text: string };
+type Seg = TextSeg | ToolSeg;
+type Msg = { role: "user" | "genie"; segs: Seg[]; pending?: boolean; error?: string };
+
+const SESSION_KEY = "twiggy_session";
+const MSGS_KEY = "twiggy_msgs";
+
+/** Apply one chat stream event to the Genie message being built. Pure, so it is easy to reason about. */
+export function applyEvent(msg: Msg, e: SSEEvent): Msg {
+  const d = (e.data ?? {}) as Record<string, unknown>;
+  const segs = [...msg.segs];
+  switch (e.event) {
+    case "token": {
+      const last = segs[segs.length - 1];
+      if (last && last.kind === "text") segs[segs.length - 1] = { kind: "text", text: last.text + String(d.text ?? "") };
+      else segs.push({ kind: "text", text: String(d.text ?? "") });
+      return { ...msg, segs };
+    }
+    case "tool_call":
+      segs.push({ kind: "tool", name: String(d.name), args: (d.args as Record<string, unknown>) ?? {} });
+      return { ...msg, segs };
+    case "tool_result": {
+      for (let i = segs.length - 1; i >= 0; i--) {
+        const s = segs[i];
+        if (s.kind === "tool" && s.name === d.name && !s.result) {
+          segs[i] = { ...s, result: { ok: Boolean(d.ok), summary: String(d.summary ?? "") } };
+          break;
+        }
+      }
+      return { ...msg, segs };
+    }
+    case "error":
+      return { ...msg, error: String(d.message ?? "Something went wrong.") };
+    case "done":
+      return { ...msg, pending: false };
+    default:
+      return msg;
+  }
+}
+
+export function ChatPane({
+  city,
+  onCart,
+  onOrder,
+}: {
+  city: string;
+  onCart: (c: Cart) => void;
+  onOrder: (id: number) => void;
+}) {
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const sessionRef = useRef<string | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // Genie's session lives on the server; keep this tab's transcript alongside it so a refresh shows the same chat.
+  useEffect(() => {
+    sessionRef.current = window.sessionStorage.getItem(SESSION_KEY);
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(MSGS_KEY) || "[]") as Msg[];
+      if (saved.length) setMsgs(saved.map((m) => ({ ...m, pending: false })));
+    } catch {
+      /* ignore a corrupt transcript */
+    }
+  }, []);
+  useEffect(() => {
+    if (!busy) window.sessionStorage.setItem(MSGS_KEY, JSON.stringify(msgs.slice(-60)));
+  }, [msgs, busy]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [msgs]);
+
+  async function send(text: string) {
+    const message = text.trim();
+    if (!message || busy) return;
+    setInput("");
+    setBusy(true);
+    setMsgs((m) => [...m, { role: "user", segs: [{ kind: "text", text: message }] }, { role: "genie", segs: [], pending: true }]);
+    const update = (fn: (m: Msg) => Msg) =>
+      setMsgs((all) => {
+        const next = [...all];
+        next[next.length - 1] = fn(next[next.length - 1]);
+        return next;
+      });
+    try {
+      await streamChat(message, sessionRef.current, (e) => {
+        const d = (e.data ?? {}) as Record<string, unknown>;
+        if (e.event === "session" && typeof d.session_id === "string") {
+          sessionRef.current = d.session_id;
+          window.sessionStorage.setItem(SESSION_KEY, d.session_id);
+        } else if (e.event === "cart" && d.cart) onCart(d.cart as Cart);
+        else if (e.event === "order_placed" && typeof d.order_id === "number") onOrder(d.order_id);
+        update((m) => applyEvent(m, e));
+      });
+    } catch (err) {
+      update((m) => ({ ...m, error: err instanceof Error ? err.message : "Couldn't reach Genie." }));
+    } finally {
+      update((m) => ({ ...m, pending: false }));
+      setBusy(false);
+      inputRef.current?.focus();
+    }
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    send(input);
+  }
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send(input);
+    }
+  }
+  function newChat() {
+    sessionRef.current = null;
+    window.sessionStorage.removeItem(SESSION_KEY);
+    window.sessionStorage.removeItem(MSGS_KEY);
+    setMsgs([]);
+  }
+
+  const examples = [
+    `Something spicy and veg under ₹300, in 30 minutes`,
+    `Biryani for two from a well-rated place in ${city}`,
+    `Mujhe kuch meetha chahiye, 200 ke andar`,
+  ];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8" aria-live="polite">
+        {msgs.length === 0 ? (
+          <div className="mx-auto max-w-xl pt-10">
+            <h1 className="font-display text-4xl leading-tight font-extrabold tracking-tight sm:text-5xl">
+              What are you hungry for?
+            </h1>
+            <p className="mt-3 max-w-md text-ink-soft">
+              Say it the way you&apos;d say it to a friend. Genie checks your diet, allergies and budget, shows you the order, and
+              places it only when you say yes.
+            </p>
+            <ul className="mt-8 space-y-2">
+              {examples.map((ex) => (
+                <li key={ex}>
+                  <button
+                    type="button"
+                    onClick={() => send(ex)}
+                    className="rounded-full border border-steel-deep bg-paper px-4 py-2 text-left text-sm hover:border-ink"
+                  >
+                    {ex}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <div className="mx-auto max-w-2xl space-y-5">
+            {msgs.map((m, i) =>
+              m.role === "user" ? (
+                <div key={i} className="flex justify-end">
+                  <p className="max-w-[80%] rounded-2xl rounded-br-sm bg-ink px-4 py-2 whitespace-pre-wrap text-paper">
+                    {(m.segs[0] as TextSeg).text}
+                  </p>
+                </div>
+              ) : (
+                <div key={i} className="max-w-[92%]" data-testid="genie-msg">
+                  <p className="mb-1 font-display text-sm font-bold text-ink-soft">Genie</p>
+                  {m.segs.map((s, j) =>
+                    s.kind === "tool" ? (
+                      <ToolCallRow key={j} seg={s} />
+                    ) : (
+                      <div key={j}>
+                        <Markdown text={s.text} />
+                      </div>
+                    ),
+                  )}
+                  {m.pending && (
+                    <p className="text-ink-soft">
+                      <span className="caret" aria-label="Genie is replying" />
+                    </p>
+                  )}
+                  {m.error && <p className="mt-2 rounded bg-chilli-soft px-3 py-2 text-sm text-chilli">{m.error}</p>}
+                </div>
+              ),
+            )}
+            <div ref={endRef} />
+          </div>
+        )}
+      </div>
+
+      <form onSubmit={onSubmit} className="border-t border-steel-deep bg-steel px-4 py-3 sm:px-8">
+        <div className="mx-auto flex max-w-2xl items-end gap-2">
+          <label htmlFor="chat-input" className="sr-only">
+            Message Genie
+          </label>
+          <textarea
+            id="chat-input"
+            ref={inputRef}
+            rows={1}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={onKey}
+            placeholder="Type what you'd like to eat"
+            className="max-h-40 min-h-11 flex-1 resize-none rounded-xl border border-steel-deep bg-paper px-4 py-2.5 focus:border-ink focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={busy || !input.trim()}
+            className="h-11 rounded-xl bg-turmeric px-5 font-semibold text-ink disabled:opacity-40"
+          >
+            Send
+          </button>
+        </div>
+        <div className="mx-auto mt-1.5 flex max-w-2xl justify-end">
+          <button type="button" onClick={newChat} className="text-xs text-ink-soft hover:text-ink">
+            Start a new chat
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

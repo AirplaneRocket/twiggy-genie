@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+/* Twiggy tokens: steel tiffin + turmeric + chilli. */
+:root {
+  --steel: #e9edec;
+  --steel-deep: #d5dcda;
+  --paper: #fbfcfb;
+  --ink: #16213e;
+  --ink-soft: #4a5570;
+  --turmeric: #e8a700;
+  --turmeric-soft: #fdf1cc;
+  --chilli: #c21f32;
+  --chilli-soft: #fbe5e7;
+  --leaf: #1f7a3a;
+  --nonveg: #8b3a1a;
+}
+
+@theme inline {
+  --color-steel: var(--steel);
+  --color-steel-deep: var(--steel-deep);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-turmeric: var(--turmeric);
+  --color-turmeric-soft: var(--turmeric-soft);
+  --color-chilli: var(--chilli);
+  --color-chilli-soft: var(--chilli-soft);
+  --color-leaf: var(--leaf);
+  --color-nonveg: var(--nonveg);
+  --font-sans: var(--font-figtree);
+  --font-display: var(--font-bricolage);
+}
+
+html,
+body {
+  background: var(--steel);
+  color: var(--ink);
+}
+
+body {
+  font-family: var(--font-figtree), system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--turmeric);
+  outline-offset: 2px;
+}
+
+/* The cart is a printed kitchen order ticket with a torn bottom edge. */
+.ticket {
+  background: var(--paper);
+  position: relative;
+  box-shadow: 0 1px 0 var(--steel-deep);
+}
+.ticket::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -9px;
+  height: 10px;
+  background:
+    linear-gradient(-45deg, transparent 6px, var(--paper) 0) 0 0 / 12px 10px repeat-x,
+    linear-gradient(45deg, transparent 6px, var(--paper) 0) 0 0 / 12px 10px repeat-x;
+}
+.ticket-rule {
+  border-top: 1.5px dashed var(--steel-deep);
+}
+
+.caret {
+  display: inline-block;
+  width: 0.5ch;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background: var(--turmeric);
+  animation: blink 1s steps(2) infinite;
+}
+@keyframes blink {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes ticket-in {
+  from {
+    transform: translateY(-6px);
+    opacity: 0.4;
+  }
+}
+.ticket-flash {
+  animation: ticket-in 280ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret,
+  .ticket-flash {
+    animation: none;
+  }
+}

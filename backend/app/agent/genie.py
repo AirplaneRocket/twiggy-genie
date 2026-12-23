@@ -39,6 +39,10 @@ def turn_state_delta(state: dict, text: str) -> dict:
     return {"turn": turn, "user_affirmed": affirmed, "affirm_turns": turns}
 
 
+def _rs(n: Any) -> str:
+    return f"₹{n:,}" if isinstance(n, int) else f"₹{n}"
+
+
 def _summary(response: Any) -> tuple[bool, str]:
     if not isinstance(response, dict):
         return True, str(response)[:200]
@@ -50,15 +54,21 @@ def _summary(response: Any) -> tuple[bool, str]:
     sc = response.get("structuredContent")
     if isinstance(sc, dict):
         if "confirmation_id" in sc:
-            return True, f"preview total Rs {sc.get('total')} (requires_ack={sc.get('requires_ack')})"
+            acks = sc.get("requires_ack") or []
+            if acks:
+                why = ", ".join({"HIGH_VALUE": "high value", "OVER_BUDGET": "over budget"}.get(a, a) for a in acks)
+                return True, f"{_rs(sc.get('total'))}, needs a second yes ({why})"
+            return True, f"{_rs(sc.get('total'))}, waiting for your yes"
         if "status" in sc and "id" in sc:
             return True, f"order #{sc['id']} {sc['status']}"
         if "results" in sc and isinstance(sc["results"], list):
-            return True, f"{len(sc['results'])} restaurants"
+            n = len(sc["results"])
+            return True, f"{n} restaurant{'' if n == 1 else 's'}"
         if "items" in sc:
-            return True, f"cart: {len(sc['items'])} items, total Rs {sc.get('total')}"
+            n = len(sc["items"])
+            return True, f"{n} item{'' if n == 1 else 's'}, {_rs(sc.get('total'))}"
         if "dishes" in sc:
-            return True, f"menu: {len(sc['dishes'])} dishes"
+            return True, f"{len(sc['dishes'])} dishes"
     return True, "ok"
 
 
