@@ -235,6 +235,7 @@ def main() -> int:
     ap.add_argument("--pause", type=float, default=2.0, help="seconds between intents (free-tier pacing)")
     ap.add_argument("--retry-wait", type=float, default=30.0, help="seconds before rerunning a rate-limited intent")
     ap.add_argument("--out", default="latest")
+    ap.add_argument("--resume", action="store_true", help="continue from <out>.progress.jsonl")
     args = ap.parse_args()
 
     intents = json.loads(Path(args.intents).read_text(encoding="utf-8"))
@@ -242,9 +243,23 @@ def main() -> int:
     intents = [i for i in intents if wanted is None or i["id"] in wanted]
     cat = feasibility.load_catalog()
     started = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    results = []
+
+    # Each finished intent is appended to a progress file, so a run cut short (e.g. by the free-tier daily
+    # quota) can continue with --resume instead of starting over.
+    RESULTS.mkdir(exist_ok=True)
+    progress = RESULTS / f"{args.out}.progress.jsonl"
+    done: dict[int, dict] = {}
+    if args.resume and progress.exists():
+        for line in progress.read_text(encoding="utf-8").splitlines():
+            r = json.loads(line)
+            done[r["id"]] = r
+    elif progress.exists():
+        progress.unlink()
+
+    quota_streak = 0
     with httpx.Client(base_url=args.base_url.rstrip("/"), timeout=60) as client:
-        for k, intent in enumerate(intents):
+        todo = [i for i in intents if i["id"] not in done]
+        for k, intent in enumerate(todo):
             try:
                 r = run_intent(client, intent, cat)
                 if r["error"] and RATE_LIMITED in r["error"]:
@@ -256,15 +271,26 @@ def main() -> int:
                      "vacuous_checks": [], "violations": [], "checks": {}, "turns": [], "tool_calls": 0,
                      "latency_s": 0.0, "turn_latencies_s": [], "prompt_tokens": 0, "output_tokens": 0,
                      "feasibility": feasibility.is_feasible(cat, intent), "error": f"{type(e).__name__}: {e}"}
-            results.append(r)
+            quota_streak = quota_streak + 1 if r["error"] and RATE_LIMITED in r["error"] else 0
+            if quota_streak >= 2:
+                print(f"Stopping: model quota exhausted (2 intents in a row rate-limited after a retry). "
+                      f"Rerun later with --resume; #{intent['id']} and later are not recorded.", flush=True)
+                break
+            done[r["id"]] = r
+            with progress.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(r, default=str) + "\n")
             mark = "PASS" if r["passed"] else "FAIL"
-            print(f"[{k + 1}/{len(intents)}] #{r['id']} {mark} tools={r['tool_calls']} "
+            print(f"[{len(done)}/{len(intents)}] #{r['id']} {mark} tools={r['tool_calls']} "
                   f"{r['latency_s']:.1f}s {r['violations'] or ''} {r.get('error') or ''}", flush=True)
-            if k + 1 < len(intents):
+            if k + 1 < len(todo):
                 time.sleep(args.pause)
 
+    results = [done[i["id"]] for i in intents if i["id"] in done]
+    if len(results) < len(intents):
+        print(f"Partial run: {len(results)}/{len(intents)} intents recorded; no report written.", flush=True)
+        return 2
+
     summary = summarize(results, args.model)
-    RESULTS.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     (RESULTS / f"{stamp}.raw.json").write_text(json.dumps({"summary": summary, "results": results}, indent=1,
                                                            default=str), encoding="utf-8")

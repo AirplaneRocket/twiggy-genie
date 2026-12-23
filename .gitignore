@@ -18,3 +18,4 @@ evals/results/*.raw.json
 .superpowers/
 *.db
 .playwright-mcp/
+evals/results/*.progress.jsonl

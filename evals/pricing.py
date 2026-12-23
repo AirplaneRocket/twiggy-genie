@@ -3,6 +3,7 @@ The Gemini API free tier used for development costs $0; this estimates the paid-
 
 GEMINI_PRICES = {
     "gemini-3.5-flash-lite": {"in": 0.30, "out": 2.50},
+    "gemini-3.1-flash-lite": {"in": 0.25, "out": 1.50},
     "gemini-3.5-flash": {"in": 1.50, "out": 9.00},
     "gemini-2.5-flash-lite": {"in": 0.10, "out": 0.40},
 }
