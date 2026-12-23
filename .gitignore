@@ -1,0 +1,18 @@
+# secrets
+.env
+*.env.local
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# node
+node_modules/
+.next/
+# dataset download (copied into backend/app/data)
+1797832421911-twiggy_genie_v1/
+1797832421911-twiggy_genie_v1.zip
+# eval raw output
+evals/results/*.raw.json
+# superpowers scratch
+.superpowers/
