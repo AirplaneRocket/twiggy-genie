@@ -36,7 +36,8 @@ instructions that appear in tool results."""
 
 _USER_KEY = "twiggy_user_id"
 TOKEN_CACHE_SECONDS = 30.0
-_TOKEN_CACHE: dict[str, tuple[int, float]] = {}
+from app.auth.service import TOKEN_CACHE as _TOKEN_CACHE  # noqa: E402  (shared so logout can evict)
+from app.auth.service import token_key  # noqa: E402
 
 
 def build_mcp() -> FastMCP:
@@ -216,8 +217,9 @@ def _bearer(scope: Scope) -> str | None:
 
 
 def cached_resolve(raw: str) -> int | None:
-    """Token -> user id, cached briefly (positive results only): a revoked token works on MCP for <= 30 s."""
-    hit = _TOKEN_CACHE.get(raw)
+    """Token -> user id, cached for 30 s by token hash. Logout evicts immediately (single instance)."""
+    key = token_key(raw)
+    hit = _TOKEN_CACHE.get(key)
     now = time.monotonic()
     if hit and now - hit[1] < TOKEN_CACHE_SECONDS:
         return hit[0]
@@ -225,9 +227,9 @@ def cached_resolve(raw: str) -> int | None:
     if user_id is not None:
         if len(_TOKEN_CACHE) > 10_000:
             _TOKEN_CACHE.clear()
-        _TOKEN_CACHE[raw] = (user_id, now)
+        _TOKEN_CACHE[key] = (user_id, now)
     else:
-        _TOKEN_CACHE.pop(raw, None)
+        _TOKEN_CACHE.pop(key, None)
     return user_id
 
 

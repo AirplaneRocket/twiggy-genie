@@ -187,3 +187,13 @@ def test_token_cache_skips_db_and_expires(monkeypatch):
     monkeypatch.setattr(mcp_server.time, "monotonic", lambda: now + mcp_server.TOKEN_CACHE_SECONDS + 1)
     mcp_server.cached_resolve("tok")
     assert calls == ["tok", "tok"]
+
+
+async def test_revoked_token_rejected_immediately(running):
+    async with live():
+        t = await mint()
+        async with _factory() as c:
+            h = {**ACCEPT, "Authorization": f"Bearer {t}"}
+            assert (await c.post("/mcp", json=INIT_BODY, headers=h)).status_code == 200
+            assert (await c.post("/api/auth/logout", headers={"Authorization": f"Bearer {t}"})).status_code == 204
+            assert (await c.post("/mcp", json=INIT_BODY, headers=h)).status_code == 401
