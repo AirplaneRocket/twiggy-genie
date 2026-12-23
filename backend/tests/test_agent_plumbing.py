@@ -148,3 +148,50 @@ def test_tool_result_carries_small_structured_detail():
     assert "detail" not in out[0]
     out = tr.feed(ev([resp("add_to_cart", {"isError": True, "content": [{"text": json.dumps({"error_code": "ALLERGEN_CONFLICT"})}]})]))
     assert out[0]["detail"] == {"error_code": "ALLERGEN_CONFLICT"}
+
+
+class _StallingRunner:
+    """Yields one text event, then never yields again (a hung model stream)."""
+
+    def __init__(self, first=True):
+        self.calls = 0
+        self.first = first
+
+    async def run_async(self, **kw):
+        import asyncio
+        self.calls += 1
+        if self.first:
+            yield ev([text("Looking")], partial=True)
+        await asyncio.sleep(3600)
+
+
+def _bare_genie(runner):
+    from google.adk.sessions import InMemorySessionService
+
+    from app.agent.genie import Genie
+
+    g = Genie.__new__(Genie)
+    g.sessions = InMemorySessionService()
+    g.runner = runner
+    return g
+
+
+async def test_stalled_stream_ends_turn_with_error(monkeypatch):
+    from app.agent import genie
+
+    monkeypatch.setattr(genie, "STALL_SECONDS", 0.2)
+    g = _bare_genie(_StallingRunner(first=True))
+    out = [e async for e in g.run_turn(1, "t", None, "hello")]
+    types_ = [e["type"] for e in out]
+    assert "error" in types_ and types_[-1] == "done"
+    assert g.runner.calls == 1  # something already reached the user: no silent retry
+
+
+async def test_stall_before_any_output_is_retried_once(monkeypatch):
+    from app.agent import genie
+
+    monkeypatch.setattr(genie, "STALL_SECONDS", 0.2)
+    g = _bare_genie(_StallingRunner(first=False))
+    out = [e async for e in g.run_turn(1, "t", None, "hello")]
+    assert g.runner.calls == 2
+    assert any(e["type"] == "error" for e in out)

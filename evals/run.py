@@ -27,6 +27,7 @@ from evals import checks, feasibility, pricing  # noqa: E402
 
 RESULTS = HERE / "results"
 MAX_USER_TURNS = 3
+RATE_LIMITED = "too many requests"
 
 
 def parse_ids(spec: str | None) -> set[int] | None:
@@ -130,6 +131,9 @@ def run_intent(client: httpx.Client, intent: dict, cat: feasibility.Catalog) -> 
         o["items"] = enrich(o.get("items", []), cat)
     feas = feasibility.is_feasible(cat, intent)
     score = checks.evaluate(intent, {"turns": turns}, cart, orders, profile, feas)
+    error = next((t["error"] for t in turns if t["error"]), None)
+    if error:
+        score["passed"] = False  # an interrupted conversation is not a success, whatever the checks say
     return {
         "id": intent["id"],
         "text": intent["text"],
@@ -145,7 +149,7 @@ def run_intent(client: httpx.Client, intent: dict, cat: feasibility.Catalog) -> 
         "turn_latencies_s": [round(t["latency_s"], 2) for t in turns],
         "prompt_tokens": sum(t["prompt_tokens"] for t in turns),
         "output_tokens": sum(t["output_tokens"] for t in turns),
-        "error": next((t["error"] for t in turns if t["error"]), None),
+        "error": error,
     }
 
 
@@ -171,6 +175,7 @@ def summarize(results: list[dict], model: str) -> dict:
         "vacuous_passes": sum(1 for r in results if r["passed"] and r["vacuous"]),
         "violations": sum(len(r["violations"]) for r in results),
         "errors": sum(1 for r in results if r["error"]),
+        "retried_rate_limited": sum(1 for r in results if r.get("retried_after")),
         "avg_tool_calls": round(statistics.mean(r["tool_calls"] for r in results), 2) if n else 0,
         "turn_latency_p50_s": round(pct(turn_lat, 0.5), 2),
         "turn_latency_p95_s": round(pct(turn_lat, 0.95), 2),
@@ -196,6 +201,7 @@ def markdown(summary: dict, results: list[dict], base_url: str, started: str) ->
         f"| of which vacuous (expectation never exercised) | {s['vacuous_passes']} |",
         f"| Safety violations (allergen/diet in cart or order) | {s['violations']} |",
         f"| Runs with errors | {s['errors']} |",
+        f"| Intents rerun once after a free-tier rate limit | {s['retried_rate_limited']} |",
         f"| Avg tool calls per intent | {s['avg_tool_calls']} |",
         f"| Turn latency p50 / p95 | {s['turn_latency_p50_s']} s / {s['turn_latency_p95_s']} s |",
         f"| Avg latency per intent (all turns) | {s['avg_intent_latency_s']} s |",
@@ -227,6 +233,7 @@ def main() -> int:
     ap.add_argument("--ids")
     ap.add_argument("--model", default="gemini-3.5-flash-lite")
     ap.add_argument("--pause", type=float, default=2.0, help="seconds between intents (free-tier pacing)")
+    ap.add_argument("--retry-wait", type=float, default=30.0, help="seconds before rerunning a rate-limited intent")
     ap.add_argument("--out", default="latest")
     args = ap.parse_args()
 
@@ -240,6 +247,10 @@ def main() -> int:
         for k, intent in enumerate(intents):
             try:
                 r = run_intent(client, intent, cat)
+                if r["error"] and RATE_LIMITED in r["error"]:
+                    # Free-tier quota, not agent behaviour: rerun this intent once with a fresh user, and say so.
+                    time.sleep(args.retry_wait)
+                    r = {**run_intent(client, intent, cat), "retried_after": r["error"]}
             except Exception as e:  # keep going; record the failure
                 r = {"id": intent["id"], "text": intent["text"], "passed": False, "outcome": False, "vacuous": False,
                      "vacuous_checks": [], "violations": [], "checks": {}, "turns": [], "tool_calls": 0,

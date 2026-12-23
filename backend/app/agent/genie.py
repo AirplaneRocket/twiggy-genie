@@ -22,6 +22,8 @@ from app.agent.prompt import INSTRUCTION
 from app.config import get_settings
 
 log = logging.getLogger(__name__)
+
+STALL_SECONDS = 60.0  # max wait for the next model/tool event within a turn
 APP_NAME = "genie"
 CART_TOOLS = {"add_to_cart", "update_cart_item", "preview_order", "place_order", "set_session_constraints",
               "view_cart", "cancel_order"}
@@ -201,18 +203,34 @@ class Genie:
         delta = turn_state_delta(dict(sess.state), text)
         msg = user_message(text)
         tr = EventTranslator()
+        stalls = 0
         for attempt in range(4):
             emitted = False
+            agen = self.runner.run_async(
+                user_id=str(user_id), session_id=sess.id, new_message=msg, state_delta=delta,
+                run_config=RunConfig(streaming_mode=StreamingMode.SSE, max_llm_calls=25),
+            )
             try:
-                async for event in self.runner.run_async(
-                    user_id=str(user_id), session_id=sess.id, new_message=msg, state_delta=delta,
-                    run_config=RunConfig(streaming_mode=StreamingMode.SSE, max_llm_calls=25),
-                ):
+                while True:
+                    # A model stream can hang with the HTTP connection still open; bound the wait per event.
+                    try:
+                        async with asyncio.timeout(STALL_SECONDS):
+                            event = await anext(agen)
+                    except StopAsyncIteration:
+                        break
                     for out in tr.feed(event):
                         emitted = True
                         yield out
                         if out["type"] == "tool_result" and out["name"] in CART_TOOLS:
                             yield {"type": "cart_changed"}
+                break
+            except TimeoutError:
+                stalls += 1
+                if not emitted and stalls == 1:
+                    log.warning("genie stream stalled; retrying once")
+                    continue
+                log.warning("genie stream stalled after %ss", STALL_SECONDS)
+                yield {"type": "error", "message": "Genie took too long to answer. Please try again."}
                 break
             except Exception as e:  # retry rate limits only if nothing reached the user yet
                 if not emitted and _is_rate_limit(e) and attempt < 3:
@@ -221,6 +239,11 @@ class Genie:
                 log.exception("genie turn failed")
                 yield {"type": "error", "message": _friendly(e)}
                 break
+            finally:
+                try:
+                    await agen.aclose()
+                except Exception:  # closing a half-finished ADK run must not mask the turn's result
+                    log.debug("closing genie stream failed", exc_info=True)
         yield {"type": "usage", "prompt_tokens": tr.prompt_tokens, "output_tokens": tr.output_tokens,
                "tool_calls": tr.tool_calls, "model": get_settings().MODEL_TEXT}
         if tr.last_order_id:
