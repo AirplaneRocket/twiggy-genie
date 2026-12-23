@@ -1,3 +1,4 @@
+import json
 """Genie plumbing that doesn't need a live model: event translation, turn state, rate limits, auth."""
 
 from types import SimpleNamespace as NS
@@ -133,3 +134,17 @@ def test_tool_summaries_read_plainly():
     assert _summary(ack) == (True, "₹2,400, needs a second yes (high value)")
     assert _summary({"structuredContent": {"results": [1]}}) == (True, "1 restaurant")
     assert _summary({"structuredContent": {"items": [1, 2], "total": 500}}) == (True, "2 items, ₹500")
+
+
+def test_tool_result_carries_small_structured_detail():
+    tr = EventTranslator()
+    prev = {"structuredContent": {"confirmation_id": "c9", "total": 2600, "requires_ack": ["HIGH_VALUE"],
+                                  "items": [{"name": "x"}]}}
+    out = tr.feed(ev([resp("preview_order", prev)]))
+    assert out[0]["detail"] == {"total": 2600, "requires_ack": ["HIGH_VALUE"]}
+    out = tr.feed(ev([resp("search_restaurants", {"structuredContent": {"results": [{}, {}]}})]))
+    assert out[0]["detail"] == {"results": 2}
+    out = tr.feed(ev([resp("get_profile", {"structuredContent": {"diet": "veg"}})]))
+    assert "detail" not in out[0]
+    out = tr.feed(ev([resp("add_to_cart", {"isError": True, "content": [{"text": json.dumps({"error_code": "ALLERGEN_CONFLICT"})}]})]))
+    assert out[0]["detail"] == {"error_code": "ALLERGEN_CONFLICT"}

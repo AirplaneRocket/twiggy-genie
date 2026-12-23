@@ -72,6 +72,31 @@ def _summary(response: Any) -> tuple[bool, str]:
     return True, "ok"
 
 
+def _detail(name: str, response: Any) -> dict | None:
+    """A few structured fields for the trace (evals, UI); never whole menus or free text."""
+    if not isinstance(response, dict):
+        return None
+    if response.get("isError"):
+        for c in response.get("content") or []:
+            try:
+                code = json.loads(c.get("text", "")).get("error_code")
+            except (ValueError, AttributeError):
+                continue
+            if code:
+                return {"error_code": code}
+        return None
+    sc = response.get("structuredContent")
+    if not isinstance(sc, dict):
+        return None
+    if name == "preview_order":
+        return {"total": sc.get("total"), "requires_ack": sc.get("requires_ack") or []}
+    if name == "search_restaurants" and isinstance(sc.get("results"), list):
+        return {"results": len(sc["results"])}
+    if name == "place_order":
+        return {"order_id": sc.get("id"), "total": sc.get("total")}
+    return None
+
+
 class EventTranslator:
     """ADK events -> chat events for the UI: token, tool_call, tool_result."""
 
@@ -92,7 +117,11 @@ class EventTranslator:
             out.append({"type": "tool_call", "name": fc.name, "args": dict(fc.args or {})})
         for fr in event.get_function_responses() or []:
             ok, summary = _summary(fr.response)
-            out.append({"type": "tool_result", "name": fr.name, "ok": ok, "summary": summary})
+            res = {"type": "tool_result", "name": fr.name, "ok": ok, "summary": summary}
+            detail = _detail(fr.name, fr.response)
+            if detail:
+                res["detail"] = detail
+            out.append(res)
             if fr.name in CART_TOOLS:
                 self.cart_touched = True
             sc = fr.response.get("structuredContent") if isinstance(fr.response, dict) else None
