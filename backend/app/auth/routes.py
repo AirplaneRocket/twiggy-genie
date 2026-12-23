@@ -1,0 +1,71 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.auth.deps import current_user
+from app.auth.service import (
+    apply_profile, create_user, get_user_by_email, issue_token, profile_out, user_out, verify_password,
+)
+from app.config import get_settings
+from app.core.schemas import ProfileIn, ProfileOut, TokenOut, UserOut
+from app.db import get_db
+from app.models import User
+
+router = APIRouter(prefix="/api", tags=["auth"])
+
+
+class SignupIn(BaseModel):
+    email: str = Field(min_length=3, max_length=255, pattern=r"^[^@\s]+@[^@\s]+$")
+    password: str = Field(min_length=8, max_length=200)
+    name: str | None = None
+    profile: ProfileIn
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+@router.post("/auth/signup", response_model=TokenOut)
+def signup(body: SignupIn, db: Session = Depends(get_db)) -> TokenOut:
+    if get_user_by_email(db, body.email):
+        raise HTTPException(409, "Email already registered")
+    user = create_user(db, body.email, body.password, body.profile, name=body.name)
+    token = issue_token(db, user.id, "web")
+    db.commit()
+    return TokenOut(token=token)
+
+
+@router.post("/auth/login", response_model=TokenOut)
+def login(body: LoginIn, db: Session = Depends(get_db)) -> TokenOut:
+    user = get_user_by_email(db, body.email)
+    if user is None or not verify_password(user.password_hash, body.password):
+        raise HTTPException(401, "Invalid email or password")
+    token = issue_token(db, user.id, "web")
+    db.commit()
+    return TokenOut(token=token)
+
+
+@router.get("/me", response_model=UserOut)
+def me(user: User = Depends(current_user)) -> UserOut:
+    return user_out(user)
+
+
+@router.put("/profile", response_model=ProfileOut)
+def update_profile(body: ProfileIn, user: User = Depends(current_user), db: Session = Depends(get_db)) -> ProfileOut:
+    user = db.merge(user)
+    apply_profile(user.profile, body)
+    db.commit()
+    return profile_out(user.profile)
+
+
+@router.post("/eval/token", response_model=TokenOut)
+def eval_token(body: ProfileIn, db: Session = Depends(get_db)) -> TokenOut:
+    if not get_settings().EVAL_TOKEN_ENABLED:
+        raise HTTPException(404, "Not found")
+    user = create_user(db, f"eval-{uuid.uuid4().hex}@eval.twiggy", None, body, is_eval=True)
+    token = issue_token(db, user.id, "eval")
+    db.commit()
+    return TokenOut(token=token)
