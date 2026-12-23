@@ -197,3 +197,15 @@ async def test_revoked_token_rejected_immediately(running):
             assert (await c.post("/mcp", json=INIT_BODY, headers=h)).status_code == 200
             assert (await c.post("/api/auth/logout", headers={"Authorization": f"Bearer {t}"})).status_code == 204
             assert (await c.post("/mcp", json=INIT_BODY, headers=h)).status_code == 401
+
+
+def test_revocation_tombstone_beats_stale_lookup(monkeypatch, db, make_user):
+    from app import mcp_server
+    from app.auth.service import issue_token, revoke_token
+
+    u = make_user()
+    raw = issue_token(db, u.id)
+    db.commit()
+    revoke_token(db, raw)  # not committed yet: a concurrent lookup could still see the token as valid
+    monkeypatch.setattr(mcp_server, "_resolve", lambda r: u.id)
+    assert mcp_server.cached_resolve(raw) is None

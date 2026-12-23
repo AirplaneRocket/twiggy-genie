@@ -1,0 +1,23 @@
+import pytest
+
+from app.agent.lexicon import is_affirmative, is_negative
+
+
+@pytest.mark.parametrize("text", ["yes", "Yes!", "y", "yeah", "yep", "confirm", "Confirmed.", "go ahead", "place it",
+                                  "place the order", "ok", "okay", "sure", "haan", "haa", "han", "ha", "ji", "haan ji",
+                                  "theek hai", "thik hai", "kar do", "order kar do", "chalega", "done", "yes please",
+                                  "haan kar do", "yes, go ahead", "kar do na", "haan bhai order kar do"])
+def test_affirmative(text):
+    assert is_affirmative(text) and not is_negative(text)
+
+
+@pytest.mark.parametrize("text", ["no", "nahi", "nahin", "mat karo", "cancel", "ruko", "wait", "no wait", "not yet",
+                                  "don't", "stop"])
+def test_negative(text):
+    assert is_negative(text) and not is_affirmative(text)
+
+
+@pytest.mark.parametrize("text", ["yes but change it to two", "haan lekin paneer badlo", "ok swap the paneer",
+                                  "yes instead make it veg", "what is in it?", "", "make it two", "yes?"])
+def test_not_a_clean_yes(text):
+    assert not is_affirmative(text)

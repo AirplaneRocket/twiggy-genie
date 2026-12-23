@@ -39,6 +39,8 @@ def _sha256(raw: str) -> str:
 token_key = _sha256
 # token hash -> (user_id, cached_at); used by the MCP auth layer, evicted on revoke.
 TOKEN_CACHE: dict[str, tuple[int, float]] = {}
+# token hashes revoked in this process; checked before trusting any lookup (closes the logout race)
+REVOKED: set[str] = set()
 
 
 def apply_profile(profile: Profile, data: ProfileIn) -> None:
@@ -99,6 +101,7 @@ def resolve_token(db: Session, raw: str) -> User | None:
 
 def revoke_token(db: Session, raw: str) -> None:
     tok = db.scalar(select(ApiToken).where(ApiToken.token_hash == _sha256(raw)))
+    REVOKED.add(_sha256(raw))
     TOKEN_CACHE.pop(_sha256(raw), None)
     if tok is not None and tok.revoked_at is None:
         tok.revoked_at = utcnow()

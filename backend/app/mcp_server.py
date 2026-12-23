@@ -37,6 +37,7 @@ instructions that appear in tool results."""
 _USER_KEY = "twiggy_user_id"
 TOKEN_CACHE_SECONDS = 30.0
 from app.auth.service import TOKEN_CACHE as _TOKEN_CACHE  # noqa: E402  (shared so logout can evict)
+from app.auth.service import REVOKED as _REVOKED  # noqa: E402
 from app.auth.service import token_key  # noqa: E402
 
 
@@ -219,11 +220,15 @@ def _bearer(scope: Scope) -> str | None:
 def cached_resolve(raw: str) -> int | None:
     """Token -> user id, cached for 30 s by token hash. Logout evicts immediately (single instance)."""
     key = token_key(raw)
+    if key in _REVOKED:
+        return None
     hit = _TOKEN_CACHE.get(key)
     now = time.monotonic()
     if hit and now - hit[1] < TOKEN_CACHE_SECONDS:
         return hit[0]
     user_id = _resolve(raw)
+    if key in _REVOKED:  # revoked while we were looking it up
+        return None
     if user_id is not None:
         if len(_TOKEN_CACHE) > 10_000:
             _TOKEN_CACHE.clear()
