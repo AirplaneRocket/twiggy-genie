@@ -42,3 +42,30 @@ def client(SessionTest):
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def make_user(db):
+    from app.auth.service import create_user
+    from app.core.schemas import ProfileIn
+
+    counter = {"n": 0}
+
+    def _make(diet="veg", allergens=(), city="Bengaluru", budget=500):
+        counter["n"] += 1
+        u = create_user(db, f"u{counter['n']}@test.dev", None,
+                        ProfileIn(diet=diet, allergens=list(allergens), city=city, budget=budget))
+        db.commit()
+        return u
+
+    return _make
+
+
+@pytest.fixture
+def token_for(client):
+    def _tok(**profile):
+        profile.setdefault("diet", "veg")
+        profile.setdefault("city", "Bengaluru")
+        return client.post("/api/eval/token", json=profile).json()["token"]
+
+    return _tok

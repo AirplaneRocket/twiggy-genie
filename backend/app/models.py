@@ -60,6 +60,7 @@ class Restaurant(Base):
     open_hours: Mapped[str] = mapped_column(String(20))
     is_open: Mapped[bool] = mapped_column(Boolean)
     price_band: Mapped[int] = mapped_column(Integer)
+    dishes: Mapped[list["Dish"]] = relationship(back_populates="restaurant", order_by="Dish.id")
 
 
 class Dish(Base):
@@ -74,7 +75,7 @@ class Dish(Base):
     price: Mapped[int] = mapped_column(Integer)
     prep_minutes: Mapped[int] = mapped_column(Integer)
     rating: Mapped[float] = mapped_column(Float)
-    restaurant: Mapped[Restaurant] = relationship()
+    restaurant: Mapped[Restaurant] = relationship(back_populates="dishes")
 
 
 class Cart(Base):
