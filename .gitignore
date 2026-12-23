@@ -16,3 +16,4 @@ node_modules/
 evals/results/*.raw.json
 # superpowers scratch
 .superpowers/
+*.db

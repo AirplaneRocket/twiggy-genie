@@ -1,0 +1,31 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    DATABASE_URL: str = "sqlite:///./twiggy.db"
+    GEMINI_API_KEY: str = ""
+    EVAL_TOKEN_ENABLED: bool = True
+    SIM_SCALE: float = 1.0
+    PORT: int = 8000
+    PUBLIC_BASE_URL: str = "http://localhost:8000"
+    MCP_INTERNAL_URL: str = ""  # defaults to http://127.0.0.1:{PORT}/mcp
+    MODEL_TEXT: str = "gemini-2.5-flash"
+    MODEL_LIVE: str = ""
+    CORS_ORIGINS: str = "http://localhost:3000"
+
+    @property
+    def mcp_internal_url(self) -> str:
+        return self.MCP_INTERNAL_URL or f"http://127.0.0.1:{self.PORT}/mcp"
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
