@@ -1,23 +1,29 @@
 """Recognise a clean "yes" / "no" in English, Hindi and Hinglish. Used by the code-level order gate."""
 
 import re
+import unicodedata
 
 _NEGATIVE = {"no", "nope", "nah", "nahi", "nahin", "mat", "cancel", "ruko", "wait", "stop", "dont", "never",
              "abort", "hold"}  # "na" is excluded: "kar do na" means "please do it"
 _NEGATIVE_PHRASES = ("not yet", "not now", "mat karo", "rehne do")
+_NEGATIVE |= {"नहीं", "नही", "ना", "मत", "रुको", "रुकिए", "कैंसल"}
 _EDIT = {"but", "change", "swap", "instead", "lekin", "par", "badlo", "replace", "remove", "add", "make", "less",
          "more", "another", "different", "without", "except"}
 _STRONG = {"yes", "y", "yeah", "yep", "yup", "ya", "confirm", "confirmed", "ok", "okay", "k", "sure", "haan", "haa",
            "han", "ha", "ji", "done", "chalega", "theek", "thik", "kar", "place", "ahead", "proceed", "absolutely",
-           "definitely", "correct", "right", "perfect", "great", "bilkul", "zaroor"}
+           "definitely", "correct", "right", "perfect", "great", "bilkul", "zaroor",
+           "हाँ", "हां", "हा", "जी", "ठीक", "बिल्कुल", "ज़रूर", "जरूर", "कर"}
 _FILLER = {"please", "pls", "go", "it", "the", "order", "do", "hai", "now", "that", "this", "one", "all", "good",
            "fine", "sounds", "thanks", "thank", "you", "dijiye", "karo", "de", "na", "bhai", "sir", "boss", "and",
-           "is", "looks", "lets", "let", "s", "us", "ji"}
+           "is", "looks", "lets", "let", "s", "us", "ji", "है", "दो", "दीजिए", "करो", "ऑर्डर"}
 
 
 def _tokens(text: str) -> list[str]:
-    t = text.lower().replace("'", "").replace("’", "")
-    return re.findall(r"[a-z]+", t)
+    """Split on whitespace and punctuation only, so every other symbol (digits, other scripts, emoji)
+    survives as a token and an unknown token makes the message "not a clean yes" (fail closed)."""
+    t = unicodedata.normalize("NFKC", text).lower().replace("'", "").replace("’", "")
+    t = re.sub(r"[\s.,!;:\-–—()\[\]\"“”]+", " ", t)
+    return [w for w in t.split(" ") if w]
 
 
 def is_negative(text: str) -> bool:

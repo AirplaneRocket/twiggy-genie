@@ -57,14 +57,20 @@ def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
         return _block("there is no current preview.")
     if args.get("confirmation_id") != preview.get("confirmation_id"):
         return _block("that confirmation_id is not the latest preview shown to the user.")
-    if preview.get("turn", 0) >= turn:
+    p_turn = preview.get("turn", 0)
+    if p_turn >= turn:
         return _block("the user has not replied to the preview yet.")
     if not state.get("user_affirmed"):
         return _block("the user's latest message is not a clear yes.")
+    yeses = set(state.get("affirm_turns") or [])
+    if p_turn + 1 not in yeses:
+        return _block("the user's reply right after the preview was not a yes; preview again and re-confirm.")
     needs_second = bool(preview.get("requires_ack")) or args.get("acknowledge_high_value") or args.get(
         "acknowledge_over_budget")
     if needs_second:
-        yeses = [t for t in (state.get("affirm_turns") or []) if t > preview.get("turn", 0)]
-        if len(set(yeses)) < 2:
-            return _block("this order is over budget or above Rs 2000, so it needs a second, separate yes.")
+        if p_turn + 2 not in yeses or turn != p_turn + 2:
+            return _block("this order is over budget or above Rs 2000, so it needs a second, separate yes "
+                          "in the next message.")
+    elif turn != p_turn + 1:
+        return _block("the confirmation is stale; preview again and re-confirm.")
     return None

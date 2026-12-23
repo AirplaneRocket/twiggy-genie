@@ -21,3 +21,18 @@ def test_negative(text):
                                   "yes instead make it veg", "what is in it?", "", "make it two", "yes?"])
 def test_not_a_clean_yes(text):
     assert not is_affirmative(text)
+
+
+@pytest.mark.parametrize("text", ["yes नहीं", "ok मत करो", "yes 2", "yes ruko", "haan ❌", "yes, nein"])
+def test_fail_closed_on_unknown_or_mixed(text):
+    assert not is_affirmative(text)
+
+
+@pytest.mark.parametrize("text", ["हाँ", "हां", "जी हाँ", "हाँ कर दो", "ठीक है"])
+def test_devanagari_yes(text):
+    assert is_affirmative(text)
+
+
+@pytest.mark.parametrize("text", ["नहीं", "मत करो", "रुको"])
+def test_devanagari_no(text):
+    assert is_negative(text) and not is_affirmative(text)

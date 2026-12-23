@@ -1,0 +1,200 @@
+"""Genie: Google ADK agent that orders through Twiggy's own MCP server, with the code-level order gate."""
+
+import asyncio
+import json
+import logging
+import os
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+from google.adk.agents import LlmAgent
+from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.adk.tools.mcp_tool.mcp_session_manager import StreamableHTTPConnectionParams
+from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
+from google.genai import types
+
+from app.agent.guard import after_tool, before_tool
+from app.agent.lexicon import is_affirmative
+from app.agent.prompt import INSTRUCTION
+from app.config import get_settings
+
+log = logging.getLogger(__name__)
+APP_NAME = "genie"
+CART_TOOLS = {"add_to_cart", "update_cart_item", "preview_order", "place_order", "set_session_constraints",
+              "view_cart", "cancel_order"}
+
+# session_id -> bearer token. In memory only: tokens are never written to session state or the DB.
+_TOKENS: dict[str, str] = {}
+
+
+def turn_state_delta(state: dict, text: str) -> dict:
+    turn = int(state.get("turn", 0)) + 1
+    affirmed = is_affirmative(text)
+    turns = list(state.get("affirm_turns") or [])
+    if affirmed:
+        turns.append(turn)
+    return {"turn": turn, "user_affirmed": affirmed, "affirm_turns": turns}
+
+
+def _summary(response: Any) -> tuple[bool, str]:
+    if not isinstance(response, dict):
+        return True, str(response)[:200]
+    if response.get("isError") or response.get("error_code"):
+        if response.get("error_code"):
+            return False, f"{response['error_code']}: {response.get('message', '')}"[:300]
+        texts = [c.get("text", "") for c in response.get("content") or [] if isinstance(c, dict)]
+        return False, " ".join(texts)[:300]
+    sc = response.get("structuredContent")
+    if isinstance(sc, dict):
+        if "confirmation_id" in sc:
+            return True, f"preview total Rs {sc.get('total')} (requires_ack={sc.get('requires_ack')})"
+        if "status" in sc and "id" in sc:
+            return True, f"order #{sc['id']} {sc['status']}"
+        if "results" in sc and isinstance(sc["results"], list):
+            return True, f"{len(sc['results'])} restaurants"
+        if "items" in sc:
+            return True, f"cart: {len(sc['items'])} items, total Rs {sc.get('total')}"
+        if "dishes" in sc:
+            return True, f"menu: {len(sc['dishes'])} dishes"
+    return True, "ok"
+
+
+class EventTranslator:
+    """ADK events -> chat events for the UI: token, tool_call, tool_result."""
+
+    def __init__(self) -> None:
+        self.final_text = ""
+        self._streamed = False
+        self.tool_calls = 0
+        self.cart_touched = False
+        self.prompt_tokens = 0
+        self.output_tokens = 0
+        self.last_order_id: int | None = None
+
+    def feed(self, event: Any) -> list[dict]:
+        out: list[dict] = []
+        for fc in event.get_function_calls() or []:
+            self.tool_calls += 1
+            out.append({"type": "tool_call", "name": fc.name, "args": dict(fc.args or {})})
+        for fr in event.get_function_responses() or []:
+            ok, summary = _summary(fr.response)
+            out.append({"type": "tool_result", "name": fr.name, "ok": ok, "summary": summary})
+            if fr.name in CART_TOOLS:
+                self.cart_touched = True
+            sc = fr.response.get("structuredContent") if isinstance(fr.response, dict) else None
+            if fr.name == "place_order" and ok and isinstance(sc, dict):
+                self.last_order_id = sc.get("id")
+        if event.content and event.content.parts:
+            texts = [p.text for p in event.content.parts if getattr(p, "text", None) and not getattr(p, "thought", None)]
+            if texts:
+                chunk = "".join(texts)
+                if event.partial:
+                    self._streamed = True
+                    out.append({"type": "token", "text": chunk})
+                else:
+                    if not self._streamed:
+                        out.append({"type": "token", "text": chunk})
+                    self.final_text = chunk
+                    self._streamed = False
+        if not getattr(event, "partial", False) and event.usage_metadata:
+            self.prompt_tokens += event.usage_metadata.prompt_token_count or 0
+            self.output_tokens += event.usage_metadata.candidates_token_count or 0
+        return out
+
+
+class Genie:
+    def __init__(self) -> None:
+        s = get_settings()
+        if s.GEMINI_API_KEY:
+            os.environ.setdefault("GOOGLE_API_KEY", s.GEMINI_API_KEY)
+        os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "false")
+        self.toolset = McpToolset(
+            connection_params=StreamableHTTPConnectionParams(url=s.mcp_internal_url, timeout=30),
+            header_provider=lambda ctx: {"Authorization": f"Bearer {_TOKENS.get(ctx.session.id, '')}"},
+            tool_list_cache_ttl_seconds=600,
+        )
+        self.agent = LlmAgent(
+            name="genie", model=s.MODEL_TEXT, instruction=INSTRUCTION, tools=[self.toolset],
+            before_tool_callback=before_tool, after_tool_callback=after_tool,
+        )
+        self.sessions = InMemorySessionService()
+        self.runner = Runner(app_name=APP_NAME, agent=self.agent, session_service=self.sessions)
+
+    async def close(self) -> None:
+        await self.toolset.close()
+
+    async def _session(self, user_id: str, session_id: str | None):
+        if session_id:
+            sess = await self.sessions.get_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
+            if sess is not None:
+                return sess
+        return await self.sessions.create_session(app_name=APP_NAME, user_id=user_id,
+                                                  session_id=uuid.uuid4().hex, state={"turn": 0})
+
+    async def run_turn(self, user_id: int, token: str, session_id: str | None, text: str) -> AsyncIterator[dict]:
+        sess = await self._session(str(user_id), session_id)
+        _TOKENS[sess.id] = token
+        yield {"type": "session", "session_id": sess.id}
+        delta = turn_state_delta(dict(sess.state), text)
+        msg = types.Content(role="user", parts=[types.Part(text=text)])
+        tr = EventTranslator()
+        for attempt in range(4):
+            emitted = False
+            try:
+                async for event in self.runner.run_async(
+                    user_id=str(user_id), session_id=sess.id, new_message=msg, state_delta=delta,
+                    run_config=RunConfig(streaming_mode=StreamingMode.SSE, max_llm_calls=25),
+                ):
+                    for out in tr.feed(event):
+                        emitted = True
+                        yield out
+                        if out["type"] == "tool_result" and out["name"] in CART_TOOLS:
+                            yield {"type": "cart_changed"}
+                break
+            except Exception as e:  # retry rate limits only if nothing reached the user yet
+                if not emitted and _is_rate_limit(e) and attempt < 3:
+                    await asyncio.sleep(2 ** attempt * 3)
+                    continue
+                log.exception("genie turn failed")
+                yield {"type": "error", "message": _friendly(e)}
+                break
+        yield {"type": "usage", "prompt_tokens": tr.prompt_tokens, "output_tokens": tr.output_tokens,
+               "tool_calls": tr.tool_calls, "model": get_settings().MODEL_TEXT}
+        if tr.last_order_id:
+            yield {"type": "order_placed", "order_id": tr.last_order_id}
+        yield {"type": "done", "text": tr.final_text}
+
+
+def _is_rate_limit(e: Exception) -> bool:
+    s = f"{type(e).__name__} {e}"
+    return "429" in s or "RESOURCE_EXHAUSTED" in s or "rate" in s.lower() and "limit" in s.lower()
+
+
+def _friendly(e: Exception) -> str:
+    if _is_rate_limit(e):
+        return "Genie is getting too many requests right now. Please try again in a minute."
+    return "Something went wrong while talking to Genie. Please try again."
+
+
+def sse(obj: dict) -> dict:
+    return {"event": obj["type"], "data": json.dumps(obj, default=str)}
+
+
+_genie: Genie | None = None
+
+
+def get_genie() -> Genie:
+    global _genie
+    if _genie is None:
+        _genie = Genie()
+    return _genie
+
+
+async def shutdown_genie() -> None:
+    global _genie
+    if _genie is not None:
+        await _genie.close()
+        _genie = None

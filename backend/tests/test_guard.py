@@ -89,3 +89,21 @@ def test_failed_preview_not_recorded():
 
 def test_other_tools_pass():
     assert before_tool(tool("search_restaurants"), {}, ctx()) is None
+
+
+def test_yes_must_directly_follow_preview():
+    c = ctx()
+    preview(c, turn=1)
+    # turn 2 was "no", turn 3 small talk, turn 4 "yes" -> stale preview, must re-preview
+    c.state.update(turn=4, user_affirmed=True, affirm_turns=[4])
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_1"}, c)
+
+
+def test_second_yes_must_be_consecutive():
+    c = ctx()
+    preview(c, PREVIEW_ACK, turn=1)
+    args = {"confirmation_id": "cnf_2", "acknowledge_high_value": True}
+    c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 4])
+    assert before_tool(tool("place_order"), args, c)
+    c.state.update(turn=3, user_affirmed=True, affirm_turns=[2, 3])
+    assert before_tool(tool("place_order"), args, c) is None

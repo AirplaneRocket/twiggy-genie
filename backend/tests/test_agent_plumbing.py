@@ -1,0 +1,75 @@
+"""Genie plumbing that doesn't need a live model: event translation, turn state, rate limits, auth."""
+
+from types import SimpleNamespace as NS
+
+import pytest
+
+from app.agent.genie import EventTranslator, turn_state_delta
+from app.agent.ratelimit import RateLimiter
+
+
+def ev(parts=(), partial=False, usage=None, author="genie"):
+    content = NS(parts=list(parts), role="model") if parts else None
+    return NS(content=content, partial=partial, usage_metadata=usage, author=author,
+              get_function_calls=lambda: [p.function_call for p in parts if getattr(p, "function_call", None)],
+              get_function_responses=lambda: [p.function_response for p in parts
+                                               if getattr(p, "function_response", None)])
+
+
+def text(t):
+    return NS(text=t, function_call=None, function_response=None, thought=None)
+
+
+def call(name, args):
+    return NS(text=None, function_call=NS(name=name, args=args), function_response=None, thought=None)
+
+
+def resp(name, response):
+    return NS(text=None, function_call=None, function_response=NS(name=name, response=response), thought=None)
+
+
+def test_streams_partials_without_duplicating_final():
+    tr = EventTranslator()
+    out = tr.feed(ev([text("Hel")], partial=True)) + tr.feed(ev([text("lo")], partial=True))
+    out += tr.feed(ev([text("Hello")], partial=False, usage=NS(prompt_token_count=10, candidates_token_count=3)))
+    assert [o["text"] for o in out if o["type"] == "token"] == ["Hel", "lo"]
+    assert tr.final_text == "Hello" and tr.prompt_tokens == 10 and tr.output_tokens == 3
+
+
+def test_non_streamed_final_text_emitted_once():
+    tr = EventTranslator()
+    out = tr.feed(ev([text("Hi there")]))
+    assert [o["text"] for o in out if o["type"] == "token"] == ["Hi there"]
+
+
+def test_tool_call_and_result_events():
+    tr = EventTranslator()
+    out = tr.feed(ev([call("add_to_cart", {"dish_id": "D0001"})]))
+    out += tr.feed(ev([resp("add_to_cart", {"isError": True, "content": [
+        {"type": "text", "text": '{"error_code": "ALLERGEN_CONFLICT", "message": "contains peanut"}'}]})]))
+    assert out[0] == {"type": "tool_call", "name": "add_to_cart", "args": {"dish_id": "D0001"}}
+    assert out[1]["type"] == "tool_result" and out[1]["ok"] is False and "ALLERGEN_CONFLICT" in out[1]["summary"]
+    assert tr.tool_calls == 1 and tr.cart_touched
+
+
+def test_turn_state_delta():
+    d = turn_state_delta({"turn": 2, "affirm_turns": [2]}, "haan kar do")
+    assert d == {"turn": 3, "user_affirmed": True, "affirm_turns": [2, 3]}
+    d = turn_state_delta({}, "make it two")
+    assert d == {"turn": 1, "user_affirmed": False, "affirm_turns": []}
+
+
+def test_rate_limiter():
+    rl = RateLimiter(limit=2, window=60)
+    assert rl.allow("u", now=0) and rl.allow("u", now=1) and not rl.allow("u", now=2)
+    assert rl.allow("u", now=61) and rl.allow("other", now=2)
+
+
+def test_chat_requires_auth(client):
+    assert client.post("/agent/chat", json={"message": "hi"}).status_code == 401
+
+
+@pytest.mark.parametrize("n", [31])
+def test_eval_token_rate_limited(client, n):
+    codes = [client.post("/api/eval/token", json={"diet": "veg", "city": "Pune"}).status_code for _ in range(n)]
+    assert codes[-1] == 429 and codes[0] == 200

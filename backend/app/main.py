@@ -6,6 +6,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.agent.genie import shutdown_genie
+from app.agent.routes import router as agent_router
 from app.api.commerce import router as commerce_router
 from app.api.events import router as events_router
 from app.auth.routes import router as auth_router
@@ -38,6 +40,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             yield
     finally:
         mcp_asgi.inner = None
+        await shutdown_genie()
         if ticker:
             ticker.cancel()
 
@@ -50,6 +53,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(commerce_router)
 app.include_router(events_router)
+app.include_router(agent_router)
 
 
 @app.exception_handler(DomainError)

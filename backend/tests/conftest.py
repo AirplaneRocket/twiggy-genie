@@ -47,6 +47,9 @@ def _session_factory(SessionTest, monkeypatch):
     from app.mcp_server import _TOKEN_CACHE
 
     REVOKED.clear()
+    from app.agent.ratelimit import reset_all
+
+    reset_all()
     monkeypatch.setattr(sessions, "factory", SessionTest)
     invalidate_catalog()
     _TOKEN_CACHE.clear()
