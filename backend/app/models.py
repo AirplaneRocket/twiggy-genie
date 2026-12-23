@@ -113,6 +113,7 @@ class OrderPreview(Base):
     cart_hash: Mapped[str] = mapped_column(String(64))
     total: Mapped[int] = mapped_column(Integer)
     requires_ack: Mapped[list[str]] = mapped_column(JSON, default=list)
+    address: Mapped[dict] = mapped_column(JSON, default=dict)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

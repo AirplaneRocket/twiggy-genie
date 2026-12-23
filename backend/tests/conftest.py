@@ -38,6 +38,13 @@ def db(SessionTest):
         yield s
 
 
+@pytest.fixture(autouse=True)
+def _session_factory(SessionTest, monkeypatch):
+    from app.db import sessions
+
+    monkeypatch.setattr(sessions, "factory", SessionTest)
+
+
 @pytest.fixture
 def client(SessionTest):
     def _get_db():

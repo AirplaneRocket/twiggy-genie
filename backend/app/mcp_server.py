@@ -19,10 +19,9 @@ from app.core.errors import DomainError
 from app.core.schemas import (
     Allergen, CartOut, ConstraintsOut, Diet, MenuOut, OrderOut, PreviewOut, ProfileOut, SearchParams, SearchResult,
 )
-from app.db import SessionLocal
+from app.db import sessions
 from app.models import User
 
-session_factory = SessionLocal  # tests swap this
 T = TypeVar("T")
 
 INSTRUCTIONS = """Twiggy food ordering for the signed-in user (Indian cities, prices in rupees).
@@ -58,7 +57,7 @@ async def _run(ctx: Context, fn: Callable[..., T], *args: Any) -> T:
         raise ToolError(json.dumps({"error_code": "UNAUTHORIZED", "message": "Missing bearer token."}))
 
     def work() -> T:
-        with session_factory() as db:
+        with sessions.factory() as db:
             user = db.get(User, user_id)
             return fn(db, user, *args)
 
@@ -215,7 +214,7 @@ def _bearer(scope: Scope) -> str | None:
 
 
 def _resolve(raw: str) -> int | None:
-    with session_factory() as db:
+    with sessions.factory() as db:
         user = resolve_token(db, raw)
         return user.id if user else None
 

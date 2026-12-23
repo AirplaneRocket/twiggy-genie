@@ -45,6 +45,15 @@ def _validated_cart(db: Session, user: User):
     return cart
 
 
+def required_acks(total: int, budget: int) -> list[str]:
+    acks = []
+    if total > budget:
+        acks.append("OVER_BUDGET")
+    if total > HIGH_VALUE_THRESHOLD:
+        acks.append("HIGH_VALUE")
+    return acks
+
+
 def preview_order(db: Session, user: User) -> PreviewOut:
     cart = _validated_cart(db, user)
     co = cart_out(db, user, cart)
@@ -67,6 +76,7 @@ def preview_order(db: Session, user: User) -> PreviewOut:
     preview = OrderPreview(
         confirmation_id="cnf_" + secrets.token_urlsafe(18), user_id=user.id, cart_version=cart.version,
         cart_hash=_cart_hash(cart), total=co.total, requires_ack=requires_ack, expires_at=now + PREVIEW_TTL,
+        address=_address(user).model_dump(),
     )
     db.add(preview)
     db.commit()
@@ -94,18 +104,22 @@ def place_order(db: Session, user: User, confirmation_id: str, acknowledge_high_
     if not cart.items or cart.version != pv.cart_version or _cart_hash(cart) != pv.cart_hash:
         raise DomainError("CART_CHANGED",
                           "The cart changed after the preview. Call preview_order again and re-confirm with the user.")
+    if pv.address != _address(user).model_dump():
+        raise DomainError("CART_CHANGED", "The delivery address changed after the preview. Call preview_order "
+                          "again and re-confirm with the user.")
     cart = _validated_cart(db, user)
-    if "OVER_BUDGET" in pv.requires_ack and not acknowledge_over_budget:
+    co = cart_out(db, user, cart)
+    acks = set(pv.requires_ack) | set(required_acks(co.total, user.profile.budget))
+    if "OVER_BUDGET" in acks and not acknowledge_over_budget:
         raise DomainError("BUDGET_ACK_REQUIRED",
                           f"Total Rs {pv.total} exceeds the user's Rs {user.profile.budget} budget. Ask the user to "
                           "approve it, then call place_order again with acknowledge_over_budget=true.",
                           {"total": pv.total, "budget": user.profile.budget})
-    if "HIGH_VALUE" in pv.requires_ack and not acknowledge_high_value:
+    if "HIGH_VALUE" in acks and not acknowledge_high_value:
         raise DomainError("HIGH_VALUE_ACK_REQUIRED",
                           f"Total Rs {pv.total} is above Rs {HIGH_VALUE_THRESHOLD}. Ask the user to confirm again, "
                           "then call place_order with acknowledge_high_value=true.", {"total": pv.total})
 
-    co = cart_out(db, user, cart)
     r = cart.items[0].dish.restaurant
     km = haversine_km(user.profile.lat, user.profile.lng, r.lat, r.lng)
     order = Order(

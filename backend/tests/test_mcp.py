@@ -8,7 +8,6 @@ import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-from app import mcp_server
 from app.main import app
 from tests.test_cart import find_dish
 
@@ -30,7 +29,6 @@ def running(SessionTest, monkeypatch):
         with SessionTest() as s:
             yield s
 
-    monkeypatch.setattr(mcp_server, "session_factory", SessionTest)
     app.dependency_overrides[get_db] = _get_db
     yield
     app.dependency_overrides.clear()

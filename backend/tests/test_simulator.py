@@ -46,3 +46,20 @@ def test_sse_streams_until_terminal(client, token_for, db, cheap_dish):  # noqa:
         body = "".join(r.iter_text())
     assert "DELIVERED" in body
     assert client.get(f"/api/orders/{o['id']}/events").status_code == 401
+
+
+def test_sse_closes_when_token_revoked(client, token_for, db, cheap_dish, monkeypatch):  # noqa: F811
+    from app.api import events
+
+    monkeypatch.setattr(events, "PING_SECONDS", 0.05)
+    t = token_for(diet="veg", city="Bengaluru", budget=5000)
+    h = {"Authorization": f"Bearer {t}"}
+    client.post("/api/cart/items", json={"dish_id": cheap_dish.id}, headers=h)
+    p = client.post("/api/orders/preview", headers=h).json()
+    o = client.post("/api/orders", json={"confirmation_id": p["confirmation_id"]}, headers=h).json()
+    with client.stream("GET", f"/api/orders/{o['id']}/events", headers=h) as r:
+        lines = r.iter_lines()
+        assert any("PLACED" in line for line in [next(lines), next(lines)])
+        client.post("/api/auth/logout", headers=h)
+        rest = list(lines)  # stream must end on its own once the token is revoked
+    assert not any("DELIVERED" in x for x in rest)

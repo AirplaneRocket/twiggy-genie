@@ -19,3 +19,12 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 def get_db() -> Iterator[Session]:
     with SessionLocal() as session:
         yield session
+
+
+class _Holder:
+    """Session factory used outside FastAPI dependencies (MCP tools, SSE streams); tests swap `factory`."""
+
+    factory = SessionLocal
+
+
+sessions = _Holder()

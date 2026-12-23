@@ -195,3 +195,20 @@ def test_injected_names_never_in_errors_or_orders(db, make_user, cheap_dish):
     with pytest.raises(DomainError) as e:
         cart_svc.add_to_cart(db, make_user(allergens=["peanut"]), peanut.id)
     assert "SYSTEM" not in e.value.message
+
+
+def test_budget_lowered_after_preview_requires_ack(db, make_user, cheap_dish):
+    u = _ready(db, make_user, cheap_dish, 2, budget=5000)
+    p = orders.preview_order(db, u)
+    assert p.requires_ack == []
+    db.get(Profile, u.id).budget = cheap_dish.price
+    db.commit()
+    assert code(orders.place_order, db, u, p.confirmation_id) == "BUDGET_ACK_REQUIRED"
+
+
+def test_address_changed_after_preview(db, make_user, cheap_dish):
+    u = _ready(db, make_user, cheap_dish)
+    p = orders.preview_order(db, u)
+    db.get(Profile, u.id).address_line = "221B Baker Street"
+    db.commit()
+    assert code(orders.place_order, db, u, p.confirmation_id) == "CART_CHANGED"
