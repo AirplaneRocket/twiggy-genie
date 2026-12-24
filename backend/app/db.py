@@ -10,8 +10,8 @@ from app.config import get_settings
 def _make_engine(url: str):
     if url.startswith("sqlite"):
         return create_engine(url, connect_args={"check_same_thread": False})
-    # No pre-ping: it costs a round trip per checkout. Recycle before poolers drop idle connections instead.
-    return create_engine(url, pool_size=5, max_overflow=2, pool_recycle=270)
+    # Pre-ping: Supabase can drop an idle pooled connection before pool_recycle; a dead one crashed a request.
+    return create_engine(url, pool_size=5, max_overflow=2, pool_recycle=270, pool_pre_ping=True)
 
 
 engine = _make_engine(get_settings().DATABASE_URL)
