@@ -1,0 +1,17 @@
+# Render's free plan sleeps a service after 15 minutes without traffic, and waking takes about a minute,
+# long enough for an MCP client to give up. This pings the health endpoint every 5 minutes so it stays awake.
+# Set the repository variable API_URL (e.g. https://twiggy-api.onrender.com) to turn it on.
+name: keep-alive
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    if: ${{ vars.API_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /healthz
+        run: curl -fsS --retry 3 --retry-delay 20 --max-time 120 "${{ vars.API_URL }}/healthz"

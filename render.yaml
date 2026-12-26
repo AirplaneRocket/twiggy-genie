@@ -1,0 +1,28 @@
+# Render Blueprint for the Twiggy backend (commerce API + MCP server at /mcp + Genie agent).
+# Free plan: no card needed. Kept awake by .github/workflows/keepalive.yml and an external uptime monitor,
+# because free services sleep after 15 minutes without traffic.
+services:
+  - type: web
+    name: twiggy-api
+    runtime: docker
+    plan: free
+    region: singapore          # closest Render region to the Supabase database in Mumbai (ap-south-1)
+    rootDir: backend           # only changes under backend/ trigger a redeploy
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      # Secrets: Render asks for these when the Blueprint is created. Never commit them.
+      - key: DATABASE_URL      # Supabase *session pooler* URL: postgresql+psycopg://postgres.<ref>:<password>@aws-0-ap-south-1.pooler.supabase.com:5432/postgres
+        sync: false
+      - key: GEMINI_API_KEY    # used only by Genie (the web chat); the MCP server needs no model
+        sync: false
+      # Plain settings
+      - key: MODEL_TEXT
+        value: gemini-3.1-flash-lite
+      - key: EVAL_TOKEN_ENABLED
+        value: "true"
+      - key: SIM_SCALE
+        value: "1.0"
+      - key: CORS_ORIGINS      # the Vercel web app's URL; updated once it is deployed
+        value: http://localhost:3000
