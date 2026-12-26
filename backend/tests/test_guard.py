@@ -324,3 +324,19 @@ def test_yes_cannot_redirect_to_a_place_genie_did_not_suggest():
     shown(c, response=SEARCH_RASMALAI)
     c.state.update(user_affirmed=True, last_genie_text="Shall I add Rasmalai from Biryani Express 31?")
     assert add(c, "D55", "yes do it")
+
+
+SEARCH_PBM = {"isError": False, "structuredContent": {"results": [
+    {"id": "R73", "name": "Tadka Cafe 73", "matching_dishes": [_dish("D73", "Paneer Butter Masala", "R73", 409)]},
+    {"id": "R49", "name": "Chaat House 49", "matching_dishes": [_dish("D49", "Paneer Butter Masala", "R49", 380)]},
+]}}
+
+
+def test_reply_while_talking_about_one_restaurant_picks_it():
+    # Genie just listed Tadka Cafe 73's menu; "yes add paneer butter masala and rice" is about that place.
+    c = ctx()
+    shown(c, response=SEARCH_PBM)
+    c.state.update(user_affirmed=False,
+                   last_genie_text="At Tadka Cafe 73: Paneer Butter Masala Rs 409, Jeera Rice Rs 272. Add any?")
+    assert add(c, "D73", "yes add paneer butter masala and rice") is None
+    assert add(c, "D49", "yes add paneer butter masala and rice")  # not the place being discussed

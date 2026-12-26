@@ -99,9 +99,10 @@ def _restaurant_choice(state: dict, dish_id: str) -> dict | None:
         return None
     if state.get("cart_restaurant") and state["cart_restaurant"] == dish["restaurant_id"]:
         return None
-    # "yes" to Genie's own suggestion of ONE place that has the dish is a choice of that place.
+    # If Genie's last message was about ONE of the places that have this dish (its menu, or a suggestion the
+    # user said yes to), the user's reply is about that place.
     said = (state.get("last_genie_text") or "").lower()
-    if state.get("user_affirmed") and said:
+    if said:
         named = [d for d in places.values() if d["restaurant"] and _short(d["restaurant"]) in said]
         if len(named) == 1 and named[0]["restaurant_id"] == dish["restaurant_id"]:
             return None
