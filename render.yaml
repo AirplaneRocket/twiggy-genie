@@ -30,5 +30,5 @@ services:
         value: cf-connecting-ip
       - key: TRUSTED_PROXY_HOPS  # fallback if that header is ever missing: the <client> entry
         value: "3"
-      - key: CORS_ORIGINS      # the Vercel web app's URL; updated once it is deployed
-        value: http://localhost:3000
+      - key: CORS_ORIGINS      # the Vercel web app, plus local dev
+        value: https://twiggy-genie-nine-steel.vercel.app,http://localhost:3000
