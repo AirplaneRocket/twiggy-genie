@@ -577,3 +577,21 @@ def test_yes_to_genies_new_cart_question_allows_replacing():
     shown(c)
     assert replace(c, "D2", "yes", genie="Your cart has items from Chaat Hub 1. Start a new cart instead?") is None
     assert replace(c, "D2", "yes", genie="Shall I add idli sambar?") is not None
+
+
+def test_expired_yes_does_not_carry_to_a_new_address_or_restaurant():
+    for change in ({"address": {"address_line": "New flat"}}, {"restaurant_id": "R99"}, {"budget": 300}):
+        c = ctx(negative_turns=[])
+        _approved_then_expired(c)
+        fresh = _pv("cnf_b")
+        fresh["structuredContent"].update(change)
+        after_tool(tool("preview_order"), {}, c, fresh)
+        assert before_tool(tool("place_order"), {"confirmation_id": "cnf_b", "acknowledge_over_budget": True}, c), change
+
+
+def test_replacing_the_cart_always_needs_the_users_ok():
+    for cart in ({"cart_restaurant": "R85"}, {"cart_restaurant": None, "cart_dishes": []}):
+        c = ctx(**cart)
+        shown(c)
+        r = replace(c, "D2", "add idli sambar")
+        assert r and r["error_code"] == "ASK_REPLACE_CART", cart

@@ -19,6 +19,8 @@ from typing import Any
 MUTATING = {"add_to_cart", "update_cart_item", "set_session_constraints"}
 STALE_AFTER_TURNS = 4  # a preview older than this many user messages must be shown again
 MAX_SEEN = 300
+# What must be identical for a yes to an expired preview to carry over to its fresh replacement.
+_SAME_ORDER = ("total", "items", "requires_ack", "address", "restaurant_id", "budget")
 _LET_GENIE_CHOOSE = re.compile(
     r"\b(any|anything|anyone|either|whichever|cheapest|cheaper|fastest|quickest|nearest|best|top|first|second|"
     r"third|you choose|you pick|your choice|up to you|koi bhi|kahin se bhi)\b", re.IGNORECASE)
@@ -58,9 +60,12 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
                 "total": sc.get("total"),
                 "budget": sc.get("budget"),
                 "items": _items(sc),
+                "address": sc.get("address"),
+                "restaurant_id": sc.get("restaurant_id"),
             }
             renew, state["expired_approval"] = state.get("expired_approval"), None
-            if renew and renew["turn"] == turn and all(renew[k] == fresh[k] for k in ("total", "items", "requires_ack")):
+            if renew and renew["turn"] == turn and all(
+                    renew.get(k) == fresh[k] for k in _SAME_ORDER):
                 # The confirmation timed out while the user was saying yes to this exact cart in THIS message:
                 # their yes carries over to the fresh preview instead of asking them again.
                 state["last_preview"] = {**fresh, "turn": renew["preview_turn"]}
@@ -82,9 +87,9 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
         elif _error_code(tool_response) == "CONFIRMATION_EXPIRED" and preview.get("confirmation_id") == args.get(
                 "confirmation_id"):
             # before_tool let this call through, so the user approved this preview in this message.
-            state["expired_approval"] = {"turn": turn, "preview_turn": preview["turn"], "total": preview.get("total"),
-                                         "items": preview.get("items"), "requires_ack": preview.get("requires_ack"),
-                                         "second_asked": state.get("second_asked")}
+            state["expired_approval"] = {"turn": turn, "preview_turn": preview["turn"],
+                                         "second_asked": state.get("second_asked"),
+                                         **{k: preview.get(k) for k in _SAME_ORDER}}
     elif tool.name in MUTATING and _ok(tool_response):
         state["last_preview"] = None
         state["second_asked"] = state["second_pending"] = None
@@ -187,10 +192,9 @@ def _known_dish(state: dict, dish_id: str) -> dict | None:
 
 def _replace_ok(state: dict, dish_id: str, replace: bool) -> dict | None:
     """replace_cart=true empties the user's cart: only when they asked for it or said yes to Genie asking."""
-    dish = (state.get("seen_dishes") or {}).get(dish_id) or {}
-    cart = state.get("cart_restaurant")
-    if not replace or (cart and cart == dish.get("restaurant_id")) or (cart is None and "cart_dishes" in state):
-        return None  # nothing would be lost: same restaurant, or a cart known to be empty
+    if not replace:  # without replace_cart the server refuses a different restaurant's dish itself
+        return None
+    # Never judge from cached cart state (it can be stale): replacing always needs the user's OK.
     if _FRESH_CART.search(state.get("last_user_text") or ""):
         return None
     said = (state.get("last_genie_text") or "").lower()
