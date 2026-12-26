@@ -52,6 +52,8 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
     if tool.name in ("add_to_cart", "update_cart_item") and _ok(tool_response):
         sc = _structured(tool_response)
         state["cart_restaurant"] = sc.get("restaurant_id") if sc.get("items") else None
+    if tool.name == "set_session_constraints" and _ok(tool_response):
+        state["seen_dishes"] = {}  # dishes shown before a new diet/allergy may no longer be safe to offer
     if tool.name in ("search_restaurants", "get_menu") and _ok(tool_response):
         _remember_shown(state, _structured(tool_response))
     return None
@@ -61,14 +63,14 @@ def _remember_shown(state: dict, sc: dict) -> None:
     """Dishes the user is about to see, keyed by id, with the turn they FIRST appeared in."""
     seen = dict(state.get("seen_dishes") or {})
     turn = state.get("turn", 0)
-    groups = [(r.get("name"), r.get("matching_dishes") or []) for r in sc.get("results") or []]
+    groups = [(r.get("name"), r.get("eta_minutes"), r.get("matching_dishes") or []) for r in sc.get("results") or []]
     if isinstance(sc.get("restaurant"), dict):
-        groups.append((sc["restaurant"].get("name"), sc.get("dishes") or []))
-    for rname, dishes in groups:
+        groups.append((sc["restaurant"].get("name"), sc["restaurant"].get("eta_minutes"), sc.get("dishes") or []))
+    for rname, eta, dishes in groups:
         for d in dishes:
             if d.get("id") and d["id"] not in seen:
                 seen[d["id"]] = {"name": d.get("name", ""), "restaurant_id": d.get("restaurant_id"),
-                                 "restaurant": rname or "", "price": d.get("price"), "turn": turn}
+                                 "restaurant": rname or "", "price": d.get("price"), "eta": eta, "turn": turn}
     if len(seen) > MAX_SEEN:  # keep the newest
         seen = dict(sorted(seen.items(), key=lambda kv: kv[1]["turn"])[-MAX_SEEN:])
     state["seen_dishes"] = seen

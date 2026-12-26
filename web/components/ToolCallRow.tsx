@@ -22,6 +22,7 @@ const LABEL: Record<string, string> = {
   track_order: "Checked the order",
   cancel_order: "Cancelled the order",
   list_orders: "Looked at past orders",
+  show_options: "Picked options for you",
 };
 
 // A safety hold (waiting for the user's yes, or asking which restaurant) is a normal step, not a failure.

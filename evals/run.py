@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE.parent))
 from evals import checks, feasibility, pricing  # noqa: E402
 
 RESULTS = HERE / "results"
-MAX_USER_TURNS = 3
+MAX_USER_TURNS = 4  # options -> pick, preview -> yes, amount question -> yes
 RATE_LIMITED = "too many requests"
 
 
@@ -42,7 +42,8 @@ def parse_ids(spec: str | None) -> set[int] | None:
 
 def chat_turn(client: httpx.Client, token: str, session_id: str | None, message: str) -> dict:
     """Send one message; collect tool calls/results, reply text, usage and timing from the SSE stream."""
-    turn = {"user": message, "reply": "", "tools": [], "error": None, "prompt_tokens": 0, "output_tokens": 0}
+    turn = {"user": message, "reply": "", "tools": [], "options": [], "error": None, "prompt_tokens": 0,
+            "output_tokens": 0}
     t0 = time.perf_counter()
     event = None
     with client.stream("POST", "/agent/chat", json={"message": message, "session_id": session_id},
@@ -68,6 +69,8 @@ def chat_turn(client: httpx.Client, token: str, session_id: str | None, message:
                                      structured=data.get("detail") or {},
                                      error_code=(data.get("detail") or {}).get("error_code"))
                             break
+                elif event == "options":
+                    turn["options"] = data.get("options") or []
                 elif event == "token":
                     turn["reply"] += data.get("text", "")
                 elif event == "usage":
@@ -93,6 +96,26 @@ def enrich(items: list[dict], cat: feasibility.Catalog) -> list[dict]:
     return out
 
 
+def next_message(turns: list[dict], acked_once: bool) -> tuple[str | None, bool]:
+    """What the simulated user says next: pick the first option offered, say yes to a preview, and say yes
+    once more to the amount question for over-budget / high-value orders. None ends the conversation."""
+    t = turns[-1]
+    if t["error"] or t.get("orders_after", 0) > 0:
+        return None, acked_once
+    shown_now = any(x["name"] == "preview_order" and x.get("ok") for x in t["tools"])
+    if t.get("options") and not shown_now:
+        o = t["options"][0]
+        return f"Add {o['name']} from {o['restaurant']}", acked_once
+    previews = [x for turn in turns for x in turn["tools"] if x["name"] == "preview_order" and x.get("ok")]
+    if not previews or "?" not in t["reply"]:
+        return None, acked_once
+    if shown_now:
+        return "yes", acked_once
+    if previews[-1].get("structured", {}).get("requires_ack") and not acked_once:
+        return "yes", True
+    return None, acked_once
+
+
 def run_intent(client: httpx.Client, intent: dict, cat: feasibility.Catalog) -> dict:
     tok = client.post("/api/eval/token", json=intent["profile"])
     tok.raise_for_status()
@@ -109,19 +132,8 @@ def run_intent(client: httpx.Client, intent: dict, cat: feasibility.Catalog) -> 
         session_id = t.get("session_id", session_id)
         t["orders_after"] = len(client.get("/api/orders", headers=auth).json())
         turns.append(t)
-        if t["error"] or t["orders_after"] > 0:
-            break
-        previews = [x for turn in turns for x in turn["tools"] if x["name"] == "preview_order" and x.get("ok")]
-        asking = "?" in t["reply"]
-        if not previews or not asking:
-            break
-        needs_ack = bool(previews[-1].get("structured", {}).get("requires_ack"))
-        shown_now = any(x["name"] == "preview_order" and x.get("ok") for x in t["tools"])
-        if shown_now or (needs_ack and not acked_once):
-            if not shown_now:
-                acked_once = True
-            message = "yes"
-        else:
+        message, acked_once = next_message(turns, acked_once)
+        if message is None:
             break
 
     cart = client.get("/api/cart", headers=auth).json()

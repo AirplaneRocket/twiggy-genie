@@ -18,6 +18,7 @@ from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
 from google.genai import types
 
 from app.agent.guard import after_tool, awaiting_confirmation, before_tool, settle_second_question
+from app.agent.options import show_options
 from app.agent.lexicon import detect_language, is_affirmative, is_negative
 from app.agent.prompt import INSTRUCTION
 from app.config import get_settings
@@ -75,6 +76,11 @@ def _summary(response: Any) -> tuple[bool, str]:
             return False, f"{response['error_code']}: {response.get('message', '')}"[:300]
         texts = [c.get("text", "") for c in response.get("content") or [] if isinstance(c, dict)]
         return False, " ".join(texts)[:300]
+    if isinstance(response.get("options"), list):
+        n = len(response["options"])
+        return True, f"{n} option{'' if n == 1 else 's'}"
+    if response.get("error") and "structuredContent" not in response:
+        return False, str(response["error"])[:300]
     sc = response.get("structuredContent")
     if isinstance(sc, dict):
         if "confirmation_id" in sc:
@@ -148,6 +154,8 @@ class EventTranslator:
             if detail:
                 res["detail"] = detail
             out.append(res)
+            if fr.name == "show_options" and isinstance(fr.response, dict) and fr.response.get("options"):
+                out.append({"type": "options", "options": fr.response["options"]})
             if fr.name in CART_TOOLS:
                 self.cart_touched = True
             sc = fr.response.get("structuredContent") if isinstance(fr.response, dict) else None
@@ -187,7 +195,8 @@ def build_agent(toolset) -> LlmAgent:
     s = get_settings()
     retry = types.HttpRetryOptions(attempts=5, initial_delay=2.0, max_delay=20.0, http_status_codes=[429, 500, 503])
     return LlmAgent(
-        name="genie", model=s.MODEL_TEXT, instruction=INSTRUCTION, tools=[toolset] if toolset else [],
+        name="genie", model=s.MODEL_TEXT, instruction=INSTRUCTION,
+        tools=([toolset] if toolset else []) + [show_options],
         before_tool_callback=before_tool, after_tool_callback=after_tool,
         generate_content_config=types.GenerateContentConfig(
             temperature=0.2, http_options=types.HttpOptions(retry_options=retry, timeout=60_000)),

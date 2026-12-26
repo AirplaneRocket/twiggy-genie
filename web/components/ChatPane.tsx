@@ -6,11 +6,19 @@ import { SSEEvent, streamChat } from "@/lib/sse";
 import { Markdown } from "@/lib/markdown";
 import { Confirm, confirmButtons } from "@/lib/confirm";
 import { examplesFor } from "@/lib/examples";
+import { DishOption, optionButton } from "@/lib/options";
 import { ToolCallRow, ToolSeg } from "./ToolCallRow";
 
 type TextSeg = { kind: "text"; text: string };
 type Seg = TextSeg | ToolSeg;
-type Msg = { role: "user" | "genie"; segs: Seg[]; pending?: boolean; error?: string; confirm?: Confirm };
+type Msg = {
+  role: "user" | "genie";
+  segs: Seg[];
+  pending?: boolean;
+  error?: string;
+  confirm?: Confirm;
+  options?: DishOption[];
+};
 
 const SESSION_KEY = "twiggy_session";
 const MSGS_KEY = "twiggy_msgs";
@@ -42,6 +50,8 @@ export function applyEvent(msg: Msg, e: SSEEvent): Msg {
     }
     case "confirm":
       return { ...msg, confirm: d as unknown as Confirm };
+    case "options":
+      return { ...msg, options: (d.options as DishOption[]) ?? [] };
     case "error":
       return { ...msg, error: String(d.message ?? "Something went wrong.") };
     case "done":
@@ -189,6 +199,9 @@ export function ChatPane({
                     </p>
                   )}
                   {m.error && <p className="mt-2 rounded bg-chilli-soft px-3 py-2 text-sm text-chilli">{m.error}</p>}
+                  {m.options && m.options.length > 0 && i === msgs.length - 1 && !busy && (
+                    <OptionList options={m.options} onPick={send} />
+                  )}
                   {m.confirm && i === msgs.length - 1 && !busy && (
                     <ConfirmBar
                       confirm={m.confirm}
@@ -256,5 +269,30 @@ function ConfirmBar({ confirm, onYes, onChange }: { confirm: Confirm; onYes: (te
         {b.secondary}
       </button>
     </div>
+  );
+}
+
+function OptionList({ options, onPick }: { options: DishOption[]; onPick: (text: string) => void }) {
+  return (
+    <ul className="mt-3 grid max-w-md gap-2" aria-label="Choose a dish" data-testid="options">
+      {options.map((o) => {
+        const b = optionButton(o);
+        return (
+          <li key={o.dish_id}>
+            <button
+              type="button"
+              onClick={() => onPick(b.send)}
+              className="w-full rounded-xl border border-steel-deep bg-paper px-4 py-2.5 text-left hover:border-ink focus-visible:outline-2 focus-visible:outline-turmeric"
+            >
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="font-semibold">{b.title}</span>
+                <span className="shrink-0 font-semibold tabular-nums">{b.price}</span>
+              </span>
+              <span className="block text-sm text-ink-soft">{b.detail}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

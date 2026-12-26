@@ -291,3 +291,12 @@ def test_last_reply_reads_genies_previous_message():
               NS(author="genie", content=None)]
     assert last_reply(events) == "Shall I add it from Biryani Express 31?"
     assert last_reply([]) == ""
+
+
+def test_options_tool_result_becomes_an_options_event():
+    tr = EventTranslator()
+    opts = [{"dish_id": "D3", "name": "Rasmalai", "restaurant": "Biryani Express 31", "price": 124, "eta_minutes": 42}]
+    out = tr.feed(ev([resp("show_options", {"options": opts})]))
+    assert {"type": "options", "options": opts} in out
+    row = next(o for o in out if o["type"] == "tool_result")
+    assert row["ok"] and row["summary"] == "1 option"

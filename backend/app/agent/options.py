@@ -1,0 +1,25 @@
+"""show_options: a Genie-only tool (not on the MCP server) that turns dishes the user has been shown into
+tappable choices in the web app. It accepts only dish ids that came back from search or a menu in this chat,
+so every option is a real, already diet- and allergy-filtered dish with its real price."""
+
+from typing import Any
+
+MAX_OPTIONS = 4
+
+
+def show_options(dish_ids: list[str], tool_context: Any) -> dict:
+    """Show the user 2-4 dishes as buttons to choose from. Use for open requests ("something sweet under 200",
+    "suggest dinner") after searching; don't add anything to the cart. dish_ids must come from your search or
+    menu results in this chat. Then ask in one short line which one they'd like."""
+    seen = tool_context.state.get("seen_dishes") or {}
+    options, used = [], set()
+    for i in dish_ids or []:
+        if i in seen and i not in used and len(options) < MAX_OPTIONS:
+            used.add(i)
+            d = seen[i]
+            options.append({"dish_id": i, "name": d.get("name", ""), "restaurant": d.get("restaurant", ""),
+                            "price": d.get("price"), "eta_minutes": d.get("eta")})
+    if not options:
+        return {"error": "None of those dishes came from a search or menu in this chat. Search first, then show "
+                         "options using the dish ids from the results."}
+    return {"options": options}

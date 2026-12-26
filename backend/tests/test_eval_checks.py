@@ -187,3 +187,33 @@ def test_spice_house_7_does_not_exist(cat):
 def test_clarifying_intents_have_no_feasibility(cat):
     assert feasibility.is_feasible(cat, INTENTS[4])["feasible"] is None
     assert feasibility.is_feasible(cat, INTENTS[11])["feasible"] is None
+
+
+def _turn(**kw):
+    base = {"error": None, "orders_after": 0, "reply": "", "tools": [], "options": []}
+    return {**base, **kw}
+
+
+def test_simulated_user_picks_the_first_option():
+    from evals.run import next_message
+
+    t = _turn(reply="Which one?", options=[{"name": "Rasmalai", "restaurant": "Biryani Express 31"}])
+    assert next_message([t], False) == ("Add Rasmalai from Biryani Express 31", False)
+
+
+def test_simulated_user_says_yes_to_a_preview_and_to_the_amount_question():
+    from evals.run import next_message
+
+    pv = {"name": "preview_order", "ok": True, "structured": {"requires_ack": ["OVER_BUDGET"]}}
+    t1 = _turn(reply="Shall I place this order?", tools=[pv])
+    assert next_message([t1], False) == ("yes", False)
+    t2 = _turn(reply="That's Rs 682, above your Rs 500 budget. Still go ahead?")
+    assert next_message([t1, t2], False) == ("yes", True)
+    assert next_message([t1, t2, t2], True) == (None, True)
+
+
+def test_simulated_user_stops_after_an_order_or_a_plain_answer():
+    from evals.run import next_message
+
+    assert next_message([_turn(orders_after=1)], False)[0] is None
+    assert next_message([_turn(reply="Sorry, nothing matches.")], False)[0] is None
