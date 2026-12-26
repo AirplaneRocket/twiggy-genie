@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from app.agent.guard import after_tool, before_tool
+from app.agent.guard import after_tool, awaiting_confirmation, before_tool
 
 
 def ctx(**state):
@@ -13,6 +13,8 @@ def tool(name):
 
 PREVIEW_OK = {"isError": False, "structuredContent": {"confirmation_id": "cnf_1", "requires_ack": []}}
 PREVIEW_ACK = {"isError": False, "structuredContent": {"confirmation_id": "cnf_2", "requires_ack": ["HIGH_VALUE"]}}
+PREVIEW_OVER = {"isError": False, "structuredContent": {"confirmation_id": "cnf_3", "requires_ack": ["OVER_BUDGET"],
+                                                        "total": 682, "budget": 500}}
 
 
 def preview(c, response=PREVIEW_OK, turn=1):
@@ -91,19 +93,133 @@ def test_other_tools_pass():
     assert before_tool(tool("search_restaurants"), {}, ctx()) is None
 
 
-def test_yes_must_directly_follow_preview():
+def test_yes_after_a_question_still_counts():
     c = ctx()
     preview(c, turn=1)
-    # turn 2 was "no", turn 3 small talk, turn 4 "yes" -> stale preview, must re-preview
-    c.state.update(turn=4, user_affirmed=True, affirm_turns=[4])
+    # turn 2 "what's the ETA?" (Genie answers and asks again), turn 3 "yes"
+    c.state.update(turn=3, user_affirmed=True, affirm_turns=[3], negative_turns=[])
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_1"}, c) is None
+
+
+def test_no_after_preview_invalidates_it():
+    c = ctx()
+    preview(c, turn=1)
+    c.state.update(turn=3, user_affirmed=True, affirm_turns=[3], negative_turns=[2])
     assert before_tool(tool("place_order"), {"confirmation_id": "cnf_1"}, c)
 
 
-def test_second_yes_must_be_consecutive():
+def test_old_preview_is_stale():
+    c = ctx()
+    preview(c, turn=1)
+    c.state.update(turn=6, user_affirmed=True, affirm_turns=[6], negative_turns=[])
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_1"}, c)
+
+
+def test_ack_two_yeses_with_a_question_between():
     c = ctx()
     preview(c, PREVIEW_ACK, turn=1)
     args = {"confirmation_id": "cnf_2", "acknowledge_high_value": True}
-    c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 4])
-    assert before_tool(tool("place_order"), args, c)
-    c.state.update(turn=3, user_affirmed=True, affirm_turns=[2, 3])
+    c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 4], negative_turns=[])
     assert before_tool(tool("place_order"), args, c) is None
+
+
+def test_first_yes_block_tells_genie_the_exact_budget_question():
+    c = ctx()
+    preview(c, PREVIEW_OVER, turn=1)
+    c.state.update(turn=2, user_affirmed=True, affirm_turns=[2], negative_turns=[])
+    r = before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
+    assert r and "Rs 682" in r["message"] and "Rs 500" in r["message"] and "acknowledge_over_budget" in r["message"]
+    assert "preview again" not in r["message"].lower()
+
+
+def test_awaiting_confirmation_stages():
+    c = ctx()
+    assert awaiting_confirmation(c.state) is None
+    preview(c, PREVIEW_OVER, turn=1)
+    c.state.update(affirm_turns=[], negative_turns=[])
+    assert awaiting_confirmation(c.state) == {"stage": "first", "total": 682, "budget": 500,
+                                              "requires_ack": ["OVER_BUDGET"]}
+    c.state.update(turn=2, affirm_turns=[2])
+    assert awaiting_confirmation(c.state)["stage"] == "second"
+    c.state.update(turn=3, negative_turns=[3])
+    assert awaiting_confirmation(c.state) is None
+
+
+def test_awaiting_confirmation_simple_order_stays_first():
+    c = ctx()
+    preview(c, PREVIEW_OK, turn=1)
+    c.state.update(turn=2, affirm_turns=[2], negative_turns=[])
+    assert awaiting_confirmation(c.state)["stage"] == "first"
+
+
+# ---------- restaurant choice ----------
+
+def _dish(i, name, rid, price):
+    return {"id": i, "name": name, "restaurant_id": rid, "price": price}
+
+
+SEARCH_TWO_VADAS = {"isError": False, "structuredContent": {"results": [
+    {"id": "R85", "name": "Sweet Corner 85", "matching_dishes": [_dish("D1", "Medu Vada", "R85", 341),
+                                                                  _dish("D2", "Idli Sambar", "R85", 409)]},
+    {"id": "R1", "name": "Chaat Hub 1", "matching_dishes": [_dish("D9", "Medu Vada (Combo)", "R1", 286)]},
+]}}
+
+
+def shown(c, turn=1, response=SEARCH_TWO_VADAS):
+    c.state["turn"] = turn
+    after_tool(tool("search_restaurants"), {}, c, response)
+
+
+def add(c, dish_id, text, turn=2):
+    c.state.update(turn=turn, last_user_text=text)
+    return before_tool(tool("add_to_cart"), {"dish_id": dish_id}, c)
+
+
+def test_ambiguous_dish_from_a_shown_list_asks_which_restaurant():
+    c = ctx()
+    shown(c)
+    r = add(c, "D1", "medu vada")
+    assert r and r["error_code"] == "ASK_WHICH_RESTAURANT"
+    assert "Sweet Corner 85 (Rs 341)" in r["message"] and "Chaat Hub 1 (Rs 286)" in r["message"]
+
+
+def test_naming_the_restaurant_allows_the_add():
+    c = ctx()
+    shown(c)
+    assert add(c, "D1", "medu vada from sweet corner") is None
+
+
+def test_letting_genie_choose_allows_the_add():
+    c = ctx()
+    shown(c)
+    assert add(c, "D9", "the cheapest medu vada") is None
+    assert add(c, "D1", "any medu vada is fine") is None
+
+
+def test_dish_at_one_shown_restaurant_is_added():
+    c = ctx()
+    shown(c)
+    assert add(c, "D2", "idli sambar") is None
+
+
+def test_fresh_search_in_the_same_turn_lets_genie_pick():
+    # "chicken biryani for two" as a new request: the user hasn't seen a list yet
+    c = ctx()
+    shown(c, turn=2)
+    assert add(c, "D1", "medu vada", turn=2) is None
+
+
+def test_same_restaurant_as_the_cart_is_added():
+    c = ctx()
+    shown(c)
+    c.state["turn"] = 2
+    after_tool(tool("add_to_cart"), {"dish_id": "D2"}, c,
+               {"isError": False, "structuredContent": {"restaurant_id": "R85", "items": [{"dish_id": "D2"}]}})
+    assert add(c, "D1", "add a medu vada too", turn=3) is None
+
+
+def test_research_does_not_hide_that_the_user_saw_the_list():
+    c = ctx()
+    shown(c, turn=1)
+    shown(c, turn=2)  # Genie searched again in the user's "medu vada" turn
+    assert add(c, "D1", "medu vada")

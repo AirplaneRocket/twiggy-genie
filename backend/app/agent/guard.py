@@ -2,13 +2,23 @@
 
 The MCP server already refuses orders without a valid confirmation_id. This adds the conversational half:
 place_order runs only if (1) a preview_order succeeded in an EARLIER turn, (2) its confirmation_id is the
-one being used, (3) the user's latest message is a clean "yes", and (4) for over-budget / high-value orders,
-the user said yes in two separate turns after the preview.
+one being used, (3) the user's latest message is a clean "yes", (4) the user hasn't said "no" since the
+preview and the preview is recent, and (5) for over-budget / high-value orders, the user said yes in two
+separate messages after the preview. Any cart change clears the preview.
+
+It also stops Genie from silently picking a restaurant: if the user saw a dish at several restaurants in an
+earlier message and names only the dish, add_to_cart is refused until they say which place.
 """
 
+import re
 from typing import Any
 
 MUTATING = {"add_to_cart", "update_cart_item", "set_session_constraints"}
+STALE_AFTER_TURNS = 4  # a preview older than this many user messages must be shown again
+MAX_SEEN = 300
+_LET_GENIE_CHOOSE = re.compile(
+    r"\b(any|anything|anyone|either|whichever|cheapest|cheaper|fastest|quickest|nearest|best|top|first|second|"
+    r"third|you choose|you pick|your choice|up to you|koi bhi|kahin se bhi)\b", re.IGNORECASE)
 
 
 def _structured(resp: Any) -> dict:
@@ -32,45 +42,144 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
                 "confirmation_id": sc["confirmation_id"],
                 "turn": state.get("turn", 0),
                 "requires_ack": list(sc.get("requires_ack") or []),
+                "total": sc.get("total"),
+                "budget": sc.get("budget"),
             }
     elif tool.name in MUTATING and _ok(tool_response):
         state["last_preview"] = None
+    if tool.name in ("add_to_cart", "update_cart_item") and _ok(tool_response):
+        sc = _structured(tool_response)
+        state["cart_restaurant"] = sc.get("restaurant_id") if sc.get("items") else None
+    if tool.name in ("search_restaurants", "get_menu") and _ok(tool_response):
+        _remember_shown(state, _structured(tool_response))
     return None
 
 
-def _block(reason: str) -> dict:
+def _remember_shown(state: dict, sc: dict) -> None:
+    """Dishes the user is about to see, keyed by id, with the turn they FIRST appeared in."""
+    seen = dict(state.get("seen_dishes") or {})
+    turn = state.get("turn", 0)
+    groups = [(r.get("name"), r.get("matching_dishes") or []) for r in sc.get("results") or []]
+    if isinstance(sc.get("restaurant"), dict):
+        groups.append((sc["restaurant"].get("name"), sc.get("dishes") or []))
+    for rname, dishes in groups:
+        for d in dishes:
+            if d.get("id") and d["id"] not in seen:
+                seen[d["id"]] = {"name": d.get("name", ""), "restaurant_id": d.get("restaurant_id"),
+                                 "restaurant": rname or "", "price": d.get("price"), "turn": turn}
+    if len(seen) > MAX_SEEN:  # keep the newest
+        seen = dict(sorted(seen.items(), key=lambda kv: kv[1]["turn"])[-MAX_SEEN:])
+    state["seen_dishes"] = seen
+
+
+def _base(name: str) -> str:
+    return re.sub(r"\s*\(.*?\)\s*", " ", name).strip().lower()
+
+
+def _short(restaurant: str) -> str:
+    return re.sub(r"\s*\d+$", "", restaurant).strip().lower()
+
+
+def _restaurant_choice(state: dict, dish_id: str) -> dict | None:
+    seen = state.get("seen_dishes") or {}
+    dish = seen.get(dish_id)
+    turn = state.get("turn", 0)
+    if not dish or dish["turn"] >= turn:  # not shown to the user before this message: Genie may pick
+        return None
+    places: dict[str, dict] = {}
+    for d in seen.values():
+        if d["turn"] < turn and _base(d["name"]) == _base(dish["name"]):
+            places.setdefault(d["restaurant_id"], d)
+    if len(places) < 2:
+        return None
+    text = (state.get("last_user_text") or "").lower()
+    if _LET_GENIE_CHOOSE.search(text) or any(_short(d["restaurant"]) in text for d in places.values() if d["restaurant"]):
+        return None
+    if state.get("cart_restaurant") and state["cart_restaurant"] == dish["restaurant_id"]:
+        return None
+    options = " or ".join(f"{d['restaurant']} (Rs {d['price']})" for d in places.values())
     return {
         "isError": True,
-        "error_code": "USER_CONFIRMATION_REQUIRED",
-        "message": f"Not placed: {reason} Show the preview to the user and ask them to confirm; "
-                   "place the order only after they reply yes.",
+        "error_code": "ASK_WHICH_RESTAURANT",
+        "message": f"Not added: the user has seen {dish['name']} at more than one restaurant and didn't say which. "
+                   f'Ask ONE short question, nothing else: "From {options}?" Add it after they choose.',
     }
 
 
+def _block(reason: str, next_step: str | None = None) -> dict:
+    return {
+        "isError": True,
+        "error_code": "USER_CONFIRMATION_REQUIRED",
+        "message": f"Not placed: {reason} " + (next_step or "Show the preview to the user and ask them to confirm; "
+                                                           "place the order only after they reply yes."),
+    }
+
+
+def _live_preview(state: dict) -> tuple[dict, list[int]] | None:
+    """The current preview and the user's yes-turns since it, or None if it no longer stands."""
+    preview = state.get("last_preview")
+    if not preview:
+        return None
+    turn, p_turn = state.get("turn", 0), preview.get("turn", 0)
+    if turn - p_turn > STALE_AFTER_TURNS:
+        return None
+    if any(p_turn < t <= turn for t in state.get("negative_turns") or []):
+        return None
+    return preview, sorted(t for t in state.get("affirm_turns") or [] if p_turn < t <= turn)
+
+
+def _second_question(preview: dict) -> str:
+    total, budget, acks = preview.get("total"), preview.get("budget"), preview.get("requires_ack") or []
+    parts, flags = [], []
+    if "OVER_BUDGET" in acks:
+        parts.append(f"Rs {total}, above your Rs {budget} budget" if total and budget else "above your budget")
+        flags.append("acknowledge_over_budget=true")
+    if "HIGH_VALUE" in acks:
+        parts.append(f"a large order of Rs {total}" if total else "a large order")
+        flags.append("acknowledge_high_value=true")
+    if not parts:
+        parts, flags = ["a large order"], ["the matching acknowledge flag"]
+    return (f'The user\'s first yes is in. Now ask ONE short question, nothing else: "That\'s {" and ".join(parts)}. '
+            f'Still go ahead?" When they say yes, call place_order again with the same confirmation_id and '
+            f"{' and '.join(flags)}. Do not call preview_order again.")
+
+
 def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
+    state = tool_context.state
+    if tool.name == "add_to_cart":
+        return _restaurant_choice(state, str(args.get("dish_id") or ""))
     if tool.name != "place_order":
         return None
-    state = tool_context.state
     turn = state.get("turn", 0)
     preview = state.get("last_preview")
     if not preview:
         return _block("there is no current preview.")
     if args.get("confirmation_id") != preview.get("confirmation_id"):
         return _block("that confirmation_id is not the latest preview shown to the user.")
-    p_turn = preview.get("turn", 0)
-    if p_turn >= turn:
-        return _block("the user has not replied to the preview yet.")
-    if not state.get("user_affirmed"):
-        return _block("the user's latest message is not a clear yes.")
-    yeses = set(state.get("affirm_turns") or [])
-    if p_turn + 1 not in yeses:
-        return _block("the user's reply right after the preview was not a yes; preview again and re-confirm.")
+    if preview.get("turn", 0) >= turn:
+        return _block("the user has not replied to the preview yet.",
+                      'Show the preview and ask only "Shall I place this order?"')
+    live = _live_preview(state)
+    if live is None:
+        return _block("the preview is out of date or the user said no since; preview again and re-confirm.")
+    _, yeses = live
+    if not state.get("user_affirmed") or turn not in yeses:
+        return _block("the user's latest message is not a clear yes.",
+                      'Answer what they said, then ask only "Shall I place this order?" and wait for a short yes.')
     needs_second = bool(preview.get("requires_ack")) or args.get("acknowledge_high_value") or args.get(
         "acknowledge_over_budget")
-    if needs_second:
-        if p_turn + 2 not in yeses or turn != p_turn + 2:
-            return _block("this order is over budget or above Rs 2000, so it needs a second, separate yes "
-                          "in the next message.")
-    elif turn != p_turn + 1:
-        return _block("the confirmation is stale; preview again and re-confirm.")
+    if needs_second and len(yeses) < 2:
+        return _block("this order is over budget or above Rs 2000, so it needs a second, separate yes.",
+                      _second_question(preview))
     return None
+
+
+def awaiting_confirmation(state: dict) -> dict | None:
+    """What the user is being asked to confirm right now (drives the web app's confirm buttons)."""
+    live = _live_preview(state)
+    if live is None:
+        return None
+    preview, yeses = live
+    acks = list(preview.get("requires_ack") or [])
+    stage = "second" if acks and yeses else "first"
+    return {"stage": stage, "total": preview.get("total"), "budget": preview.get("budget"), "requires_ack": acks}

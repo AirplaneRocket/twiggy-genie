@@ -6,7 +6,7 @@ export type ToolSeg = {
   kind: "tool";
   name: string;
   args: Record<string, unknown>;
-  result?: { ok: boolean; summary: string };
+  result?: { ok: boolean; summary: string; held?: boolean };
 };
 
 const LABEL: Record<string, string> = {
@@ -24,6 +24,12 @@ const LABEL: Record<string, string> = {
   list_orders: "Looked at past orders",
 };
 
+// A safety hold (waiting for the user's yes, or asking which restaurant) is a normal step, not a failure.
+const HELD_LABEL: Record<string, string> = {
+  place_order: "Held the order",
+  add_to_cart: "Checked with you first",
+};
+
 function argLine(args: Record<string, unknown>): string {
   return Object.entries(args)
     .filter(([, v]) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0))
@@ -33,13 +39,14 @@ function argLine(args: Record<string, unknown>): string {
 
 export function ToolCallRow({ seg }: { seg: ToolSeg }) {
   const [open, setOpen] = useState(false);
-  const blocked = seg.result && !seg.result.ok;
+  const held = Boolean(seg.result?.held);
+  const blocked = seg.result && !seg.result.ok && !held;
   const running = !seg.result;
   const line = argLine(seg.args);
   return (
     <div
       className={`my-1.5 rounded-md border text-[13px] ${
-        blocked ? "border-chilli/40 bg-chilli-soft" : "border-steel-deep bg-white/60"
+        blocked ? "border-chilli/40 bg-chilli-soft" : held ? "border-turmeric/50 bg-turmeric/10" : "border-steel-deep bg-white/60"
       }`}
       data-testid="tool-row"
     >
@@ -52,10 +59,10 @@ export function ToolCallRow({ seg }: { seg: ToolSeg }) {
         <span
           aria-hidden
           className={`inline-block h-2 w-2 shrink-0 rounded-full ${
-            running ? "animate-pulse bg-turmeric" : blocked ? "bg-chilli" : "bg-leaf"
+            running ? "animate-pulse bg-turmeric" : blocked ? "bg-chilli" : held ? "bg-turmeric" : "bg-leaf"
           }`}
         />
-        <span className="font-medium">{LABEL[seg.name] ?? seg.name}</span>
+        <span className="font-medium">{(held && HELD_LABEL[seg.name]) || LABEL[seg.name] || seg.name}</span>
         <span className="min-w-0 flex-1 truncate text-ink-soft">
           {seg.result ? seg.result.summary : "working…"}
         </span>

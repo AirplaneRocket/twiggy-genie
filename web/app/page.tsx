@@ -44,7 +44,7 @@ export default function ChatPage() {
       <AppHeader email={user.email} />
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <main className="flex min-h-0 flex-1 flex-col">
-          <ChatPane city={user.profile.city} onCart={onCart} onOrder={onOrder} />
+          <ChatPane city={user.profile.city} diet={user.profile.diet} onCart={onCart} onOrder={onOrder} />
         </main>
         <aside aria-label="Cart and orders" className="shrink-0 border-t border-steel-deep bg-steel-deep/40 lg:w-[360px] lg:border-t-0 lg:border-l">
           <button

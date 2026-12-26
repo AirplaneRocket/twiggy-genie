@@ -55,9 +55,13 @@ def test_tool_call_and_result_events():
 
 def test_turn_state_delta():
     d = turn_state_delta({"turn": 2, "affirm_turns": [2]}, "haan kar do")
-    assert d == {"turn": 3, "user_affirmed": True, "affirm_turns": [2, 3]}
+    assert d == {"turn": 3, "user_affirmed": True, "affirm_turns": [2, 3], "negative_turns": [],
+                 "last_user_text": "haan kar do"}
     d = turn_state_delta({}, "make it two")
-    assert d == {"turn": 1, "user_affirmed": False, "affirm_turns": []}
+    assert d == {"turn": 1, "user_affirmed": False, "affirm_turns": [], "negative_turns": [],
+                 "last_user_text": "make it two"}
+    d = turn_state_delta({"turn": 1, "negative_turns": []}, "no wait")
+    assert d["negative_turns"] == [2] and not d["user_affirmed"]
 
 
 def test_rate_limiter():
@@ -195,3 +199,50 @@ async def test_stall_before_any_output_is_retried_once(monkeypatch):
     out = [e async for e in g.run_turn(1, "t", None, "hello")]
     assert g.runner.calls == 2
     assert any(e["type"] == "error" for e in out)
+
+
+class _ScriptedRunner:
+    def __init__(self, events):
+        self.events = events
+
+    async def run_async(self, **kw):
+        for e in self.events:
+            yield e
+
+
+PENDING = {"turn": 1, "affirm_turns": [], "negative_turns": [],
+           "last_preview": {"confirmation_id": "cnf_1", "turn": 1, "requires_ack": ["OVER_BUDGET"],
+                            "total": 682, "budget": 500}}
+
+
+async def _turn_with_state(runner, state, text_in="ok"):
+    g = _bare_genie(runner)
+    sess = await g.sessions.create_session(app_name="genie", user_id="1", session_id="s1", state=state)
+    return [e async for e in g.run_turn(1, "t", sess.id, text_in)]
+
+
+async def test_turn_ends_with_confirm_event_while_a_preview_waits():
+    out = await _turn_with_state(_ScriptedRunner([ev([text("Shall I place this order?")])]), dict(PENDING))
+    confirm = [e for e in out if e["type"] == "confirm"]
+    assert confirm == [{"type": "confirm", "stage": "first", "total": 682, "budget": 500,
+                        "requires_ack": ["OVER_BUDGET"]}]
+    assert out[-1]["type"] == "done"
+
+
+async def test_no_confirm_event_once_the_order_is_placed():
+    placed = ev([resp("place_order", {"isError": False, "structuredContent": {"id": 7, "status": "placed",
+                                                                             "total": 682}})])
+    out = await _turn_with_state(_ScriptedRunner([placed]), dict(PENDING))
+    assert not [e for e in out if e["type"] == "confirm"]
+    assert any(e["type"] == "order_placed" for e in out)
+
+
+def test_safety_holds_read_as_steps_not_crashes():
+    from app.agent.genie import _detail, _summary
+
+    held = {"isError": True, "error_code": "USER_CONFIRMATION_REQUIRED", "message": "Not placed: ..."}
+    assert _summary(held) == (False, "waiting for your yes")
+    assert _detail("place_order", held) == {"error_code": "USER_CONFIRMATION_REQUIRED", "held": True}
+    ask = {"isError": True, "error_code": "ASK_WHICH_RESTAURANT", "message": "Not added: ..."}
+    assert _summary(ask) == (False, "asked you which restaurant")
+    assert _detail("add_to_cart", ask) == {"error_code": "ASK_WHICH_RESTAURANT", "held": True}

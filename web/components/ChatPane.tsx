@@ -4,11 +4,13 @@ import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Cart } from "@/lib/api";
 import { SSEEvent, streamChat } from "@/lib/sse";
 import { Markdown } from "@/lib/markdown";
+import { Confirm, confirmButtons } from "@/lib/confirm";
+import { examplesFor } from "@/lib/examples";
 import { ToolCallRow, ToolSeg } from "./ToolCallRow";
 
 type TextSeg = { kind: "text"; text: string };
 type Seg = TextSeg | ToolSeg;
-type Msg = { role: "user" | "genie"; segs: Seg[]; pending?: boolean; error?: string };
+type Msg = { role: "user" | "genie"; segs: Seg[]; pending?: boolean; error?: string; confirm?: Confirm };
 
 const SESSION_KEY = "twiggy_session";
 const MSGS_KEY = "twiggy_msgs";
@@ -31,12 +33,15 @@ export function applyEvent(msg: Msg, e: SSEEvent): Msg {
       for (let i = segs.length - 1; i >= 0; i--) {
         const s = segs[i];
         if (s.kind === "tool" && s.name === d.name && !s.result) {
-          segs[i] = { ...s, result: { ok: Boolean(d.ok), summary: String(d.summary ?? "") } };
+          const held = Boolean((d.detail as { held?: boolean } | undefined)?.held);
+          segs[i] = { ...s, result: { ok: Boolean(d.ok), summary: String(d.summary ?? ""), held } };
           break;
         }
       }
       return { ...msg, segs };
     }
+    case "confirm":
+      return { ...msg, confirm: d as unknown as Confirm };
     case "error":
       return { ...msg, error: String(d.message ?? "Something went wrong.") };
     case "done":
@@ -48,10 +53,12 @@ export function applyEvent(msg: Msg, e: SSEEvent): Msg {
 
 export function ChatPane({
   city,
+  diet,
   onCart,
   onOrder,
 }: {
   city: string;
+  diet: string;
   onCart: (c: Cart) => void;
   onOrder: (id: number) => void;
 }) {
@@ -127,11 +134,7 @@ export function ChatPane({
     setMsgs([]);
   }
 
-  const examples = [
-    `Something spicy and veg under ₹300, in 30 minutes`,
-    `Biryani for two from a well-rated place in ${city}`,
-    `Mujhe kuch meetha chahiye, 200 ke andar`,
-  ];
+  const examples = examplesFor(diet, city);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -186,6 +189,13 @@ export function ChatPane({
                     </p>
                   )}
                   {m.error && <p className="mt-2 rounded bg-chilli-soft px-3 py-2 text-sm text-chilli">{m.error}</p>}
+                  {m.confirm && i === msgs.length - 1 && !busy && (
+                    <ConfirmBar
+                      confirm={m.confirm}
+                      onYes={send}
+                      onChange={() => inputRef.current?.focus()}
+                    />
+                  )}
                 </div>
               ),
             )}
@@ -223,6 +233,28 @@ export function ChatPane({
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function ConfirmBar({ confirm, onYes, onChange }: { confirm: Confirm; onYes: (text: string) => void; onChange: () => void }) {
+  const b = confirmButtons(confirm);
+  return (
+    <div className="mt-3 flex flex-wrap gap-2" data-testid="confirm-bar">
+      <button
+        type="button"
+        onClick={() => onYes(b.primary.send)}
+        className="rounded-xl bg-leaf px-4 py-2 font-semibold text-paper hover:brightness-110"
+      >
+        {b.primary.label}
+      </button>
+      <button
+        type="button"
+        onClick={onChange}
+        className="rounded-xl border border-steel-deep bg-paper px-4 py-2 text-ink hover:border-ink"
+      >
+        {b.secondary}
+      </button>
     </div>
   );
 }

@@ -16,8 +16,8 @@ from google.adk.tools.mcp_tool.mcp_session_manager import StreamableHTTPConnecti
 from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
 from google.genai import types
 
-from app.agent.guard import after_tool, before_tool
-from app.agent.lexicon import detect_language, is_affirmative
+from app.agent.guard import after_tool, awaiting_confirmation, before_tool
+from app.agent.lexicon import detect_language, is_affirmative, is_negative
 from app.agent.prompt import INSTRUCTION
 from app.config import get_settings
 
@@ -36,19 +36,29 @@ def turn_state_delta(state: dict, text: str) -> dict:
     turn = int(state.get("turn", 0)) + 1
     affirmed = is_affirmative(text)
     turns = list(state.get("affirm_turns") or [])
+    negatives = list(state.get("negative_turns") or [])
     if affirmed:
         turns.append(turn)
-    return {"turn": turn, "user_affirmed": affirmed, "affirm_turns": turns}
+    elif is_negative(text):
+        negatives.append(turn)
+    return {"turn": turn, "user_affirmed": affirmed, "affirm_turns": turns, "negative_turns": negatives,
+            "last_user_text": text[:500]}
 
 
 def _rs(n: Any) -> str:
     return f"₹{n:,}" if isinstance(n, int) else f"₹{n}"
 
 
+# Code-level holds from guard.py: expected steps of the conversation, shown calmly in the UI.
+HELD = {"USER_CONFIRMATION_REQUIRED": "waiting for your yes", "ASK_WHICH_RESTAURANT": "asked you which restaurant"}
+
+
 def _summary(response: Any) -> tuple[bool, str]:
     if not isinstance(response, dict):
         return True, str(response)[:200]
     if response.get("isError") or response.get("error_code"):
+        if response.get("error_code") in HELD:
+            return False, HELD[response["error_code"]]
         if response.get("error_code"):
             return False, f"{response['error_code']}: {response.get('message', '')}"[:300]
         texts = [c.get("text", "") for c in response.get("content") or [] if isinstance(c, dict)]
@@ -78,6 +88,8 @@ def _detail(name: str, response: Any) -> dict | None:
     """A few structured fields for the trace (evals, UI); never whole menus or free text."""
     if not isinstance(response, dict):
         return None
+    if response.get("error_code") in HELD:
+        return {"error_code": response["error_code"], "held": True}
     if response.get("isError"):
         for c in response.get("content") or []:
             try:
@@ -248,7 +260,20 @@ class Genie:
                "tool_calls": tr.tool_calls, "model": get_settings().MODEL_TEXT}
         if tr.last_order_id:
             yield {"type": "order_placed", "order_id": tr.last_order_id}
+        else:
+            confirm = await self._awaiting(str(user_id), sess.id)
+            if confirm:
+                yield {"type": "confirm", **confirm}
         yield {"type": "done", "text": tr.final_text}
+
+    async def _awaiting(self, user_id: str, session_id: str) -> dict | None:
+        """Is a preview waiting for the user's yes after this turn? The web app shows confirm buttons if so."""
+        try:
+            sess = await self.sessions.get_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
+        except Exception:  # buttons are a convenience; never fail the turn over them
+            log.debug("reading session state failed", exc_info=True)
+            return None
+        return awaiting_confirmation(dict(sess.state)) if sess else None
 
 
 def _is_rate_limit(e: Exception) -> bool:

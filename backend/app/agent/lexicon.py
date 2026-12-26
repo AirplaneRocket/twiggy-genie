@@ -4,18 +4,19 @@ import re
 import unicodedata
 
 _NEGATIVE = {"no", "nope", "nah", "nahi", "nahin", "mat", "cancel", "ruko", "wait", "stop", "dont", "never",
-             "abort", "hold"}  # "na" is excluded: "kar do na" means "please do it"
+             "abort", "hold", "not"}  # "na" is excluded: "kar do na" means "please do it"
 _NEGATIVE_PHRASES = ("not yet", "not now", "mat karo", "rehne do")
 _NEGATIVE |= {"नहीं", "नही", "ना", "मत", "रुको", "रुकिए", "कैंसल"}
 _EDIT = {"but", "change", "swap", "instead", "lekin", "par", "badlo", "replace", "remove", "add", "make", "less",
          "more", "another", "different", "without", "except"}
 _STRONG = {"yes", "y", "yeah", "yep", "yup", "ya", "confirm", "confirmed", "ok", "okay", "k", "sure", "haan", "haa",
            "han", "ha", "ji", "done", "chalega", "theek", "thik", "kar", "place", "ahead", "proceed", "absolutely",
-           "definitely", "correct", "right", "perfect", "great", "bilkul", "zaroor",
+           "definitely", "correct", "right", "perfect", "great", "bilkul", "zaroor", "agree", "agreed", "works",
+           "approve", "approved",
            "हाँ", "हां", "हा", "जी", "ठीक", "बिल्कुल", "ज़रूर", "जरूर", "कर"}
 _FILLER = {"please", "pls", "go", "it", "the", "order", "do", "hai", "now", "that", "this", "one", "all", "good",
            "fine", "sounds", "thanks", "thank", "you", "dijiye", "karo", "de", "na", "bhai", "sir", "boss", "and",
-           "is", "looks", "lets", "let", "s", "us", "ji", "है", "दो", "दीजिए", "करो", "ऑर्डर"}
+           "is", "looks", "lets", "let", "s", "us", "ji", "i", "im", "am", "with", "me", "for", "happy", "totally", "है", "दो", "दीजिए", "करो", "ऑर्डर"}
 
 
 def _tokens(text: str) -> list[str]:
