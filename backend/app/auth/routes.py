@@ -17,11 +17,13 @@ from app.models import User
 router = APIRouter(prefix="/api", tags=["auth"])
 
 
-def client_ip(request) -> str:
-    """Rightmost X-Forwarded-For entry = the one Cloud Run's front end appended (clients can't forge it)."""
+def client_ip(request, hops: int | None = None) -> str:
+    """The X-Forwarded-For entry our own proxies appended: `hops` from the right (clients can't forge it)."""
+    if hops is None:
+        hops = get_settings().TRUSTED_PROXY_HOPS
     xff = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
     if xff:
-        return xff[-1]
+        return xff[-min(max(hops, 1), len(xff))]
     return request.client.host if request.client else "?"
 
 

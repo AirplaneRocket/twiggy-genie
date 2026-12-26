@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:3000"
     INIT_DB: bool = True  # create tables + seed on startup
     RUN_BACKGROUND: bool = True  # order-status ticker
+    TRUSTED_PROXY_HOPS: int = 1  # proxies in front of us that append to X-Forwarded-For
 
     @field_validator("DATABASE_URL")
     @classmethod

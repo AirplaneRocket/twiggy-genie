@@ -105,6 +105,17 @@ def test_client_ip_uses_rightmost_forwarded_entry():
     assert client_ip(N(headers={}, client=N(host="10.0.0.1"))) == "10.0.0.1"
 
 
+def test_client_ip_skips_trusted_proxy_hops():
+    from types import SimpleNamespace as N
+
+    from app.auth.routes import client_ip
+
+    req = N(headers={"x-forwarded-for": "6.6.6.6, 1.2.3.4, 172.16.0.9"}, client=N(host="10.0.0.1"))
+    assert client_ip(req, hops=2) == "1.2.3.4"
+    # Fewer entries than hops: fall back to the leftmost one instead of crashing.
+    assert client_ip(N(headers={"x-forwarded-for": "1.2.3.4"}, client=None), hops=2) == "1.2.3.4"
+
+
 def test_eval_token_global_cap(client, monkeypatch):
     from app.agent import ratelimit
 
