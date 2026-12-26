@@ -141,7 +141,7 @@ class TokenOut(BaseModel):
 
 
 class SearchParams(BaseModel):
-    query: str | None = Field(None, description="Words to match in restaurant name, cuisine or dish name, e.g. 'paneer biryani'.")
+    query: str | None = Field(None, description="Words to match in restaurant name, cuisine or dish name, e.g. 'paneer biryani'. Also understands spicy / mild / not spicy, veg, jain, sweet / dessert. Put amounts in max_price and max_eta_minutes.")
     city: str | None = Field(None, description="City; defaults to the user's city.")
     cuisine: str | None = Field(None, description="Cuisine, e.g. 'Chinese', 'South Indian', 'Desserts'.")
     diet: Diet | None = Field(None, description="Extra diet filter. Can only tighten the user's own diet.")

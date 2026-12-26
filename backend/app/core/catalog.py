@@ -44,10 +44,39 @@ def dish_out(d: DishRec, c: Constraints, km: float) -> DishOut:
     )
 
 
+# Words people (and other assistants) put in a search that describe food rather than name it, and filler that
+# matches nothing. Descriptive words match the dish's tags below; filler and numbers are dropped (use the
+# max_price / max_eta_minutes filters for amounts).
+_NOT_SPICY = re.compile(r"\b(not|non|less|no|kam|without|low)[\s-]+(too\s+|very\s+)?(spicy|spice|hot|teekha|tikha)\b",
+                        re.IGNORECASE)
+_FILLER = {
+    "something", "some", "anything", "any", "food", "dish", "dishes", "meal", "item", "items", "order", "want",
+    "please", "me", "i", "a", "an", "the", "for", "with", "and", "or", "of", "to", "in", "under", "below", "within",
+    "less", "than", "around", "about", "rs", "inr", "rupees", "minutes", "minute", "mins", "min", "good", "nice",
+    "tasty", "kuch", "mujhe", "chahiye", "ke", "ka", "ki", "andar", "aur", "se", "wala", "wali",
+}
+
+
+def _tags(d, r) -> str:
+    out = []
+    if d.spice_level >= 4:
+        out.append("spicy hot teekha")
+    if d.spice_level <= 2:
+        out.append("mild")
+    out.append({"veg": "veg vegetarian", "egg": "egg eggetarian", "nonveg": "nonveg"}.get(d.veg_type, ""))
+    if d.jain_friendly:
+        out.append("jain")
+    if "dessert" in r.cuisine.lower():
+        out.append("sweet dessert meetha mithai")
+    return " ".join(out)
+
+
 def _tokens(query: str | None) -> list[re.Pattern]:
     if not query:
         return []
-    return [re.compile(rf"\b{re.escape(_singular(t))}(?:s|es)?\b", re.IGNORECASE) for t in re.findall(r"\w+", query)]
+    words = re.findall(r"\w+", _NOT_SPICY.sub(" mild ", query.lower()))
+    words = [w for w in words if w not in _FILLER and not w.isdigit()]
+    return [re.compile(rf"\b{re.escape(_singular(t))}(?:s|es)?\b", re.IGNORECASE) for t in words]
 
 
 def _singular(word: str) -> str:
@@ -78,8 +107,9 @@ def search_restaurants(db: Session, user: User, p: SearchParams) -> SearchResult
             continue
         km = _distance(user, r)
         matching: list[DishOut] = []
+        dish_tags: dict[str, str] = {}
         for d in r.dishes:
-            if tokens and not all(t.search(f"{r.name} {r.cuisine} {d.name}") for t in tokens):
+            if tokens and not all(t.search(f"{r.name} {r.cuisine} {d.name} {_tags(d, r)}") for t in tokens):
                 continue
             if p.max_price is not None and d.price > p.max_price:
                 continue
@@ -104,9 +134,13 @@ def search_restaurants(db: Session, user: User, p: SearchParams) -> SearchResult
                 excluded.by_closed += 1
                 continue
             matching.append(out)
+            dish_tags[d.id] = _tags(d, r)
         if not matching:
             continue
-        matching.sort(key=lambda x: (-x.rating, x.eta_minutes))
+        # Dishes whose own name or tags match the query come before dishes that matched only through the
+        # restaurant's name or cuisine (a 'Biryani' restaurant's Rasmalai shouldn't outrank its biryani).
+        matching.sort(key=lambda x: (-sum(bool(t.search(f"{x.name} {dish_tags[x.id]}")) for t in tokens),
+                                     -x.rating, x.eta_minutes))
         info = restaurant_info(user, r)
         hits.append(RestaurantHit(**info.model_dump(), eta_minutes=min(m.eta_minutes for m in matching),
                                   matching_dishes=matching[:3]))

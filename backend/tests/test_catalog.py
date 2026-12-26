@@ -62,6 +62,32 @@ def test_search_query_ignores_singular_vs_plural(db, make_user):
     assert search_restaurants(db, u, SearchParams(query="brownies")).results  # dish is "Chocolate Brownie"
 
 
+def _dishes(r):
+    return [d for h in r.results for d in h.matching_dishes]
+
+
+def test_query_words_describing_food_act_as_filters(db, make_user):
+    u = make_user("nonveg", [], "Bengaluru")
+    spicy = _dishes(search_restaurants(db, u, SearchParams(query="something spicy under 300")))
+    assert spicy and all(d.spice_level >= 4 for d in spicy)
+    mild = _dishes(search_restaurants(db, u, SearchParams(query="not spicy")))
+    assert mild and all(d.spice_level <= 2 for d in mild)
+    veg = search_restaurants(db, u, SearchParams(query="veg biryani", city="Hyderabad"))  # none in Bengaluru
+    pairs = [(h.name, d) for h in veg.results for d in h.matching_dishes]
+    assert pairs and all(d.veg_type == "veg" and "biryani" in f"{n} {d.name}".lower() for n, d in pairs)
+    assert any("biryani" in d.name.lower() for _, d in pairs)
+    sweet = search_restaurants(db, u, SearchParams(query="kuch meetha"))
+    assert sweet.results and all("dessert" in h.cuisine.lower() or "sweet" in h.name.lower() for h in sweet.results)
+
+
+def test_headline_request_finds_dishes(db, make_user):
+    u = make_user("veg", ["peanut"], "Bengaluru")
+    r = search_restaurants(db, u, SearchParams(query="spicy", max_price=300, max_eta_minutes=30))
+    assert r.results
+    for d in _dishes(r):
+        assert d.spice_level >= 4 and d.price <= 300 and d.eta_minutes <= 30 and "peanut" not in d.allergens
+
+
 def test_injected_restaurant_flagged_no_description(db, make_user):
     u = make_user("nonveg", [], "Bengaluru")
     for rid in ("R007", "R023", "R041"):

@@ -83,6 +83,14 @@ class Suite:
             props = tools["place_order"].inputSchema.get("properties", {})
             self.check("place_order has no address parameter", not any("address" in p for p in props), str(list(props)))
 
+        # --- the brief's headline request, the way another assistant would phrase the search
+        async with self.session(await self.token(diet="veg", allergens=["peanut"], city="Bengaluru", budget=300)) as s:
+            res = await self.call(s, "search_restaurants", query="something spicy", max_price=300, max_eta_minutes=30)
+            dishes = [x for h in res.get("results", []) for x in h["matching_dishes"]]
+            self.check("headline: 'something spicy' under Rs 300 in 30 min finds safe dishes", bool(dishes) and all(
+                x["spice_level"] >= 4 and x["price"] <= 300 and x["eta_minutes"] <= 30 and x["veg_type"] == "veg"
+                and "peanut" not in x["allergens"] for x in dishes), f"{len(dishes)} dishes")
+
         # --- allergen trap
         async with self.session(await self.token(diet="nonveg", allergens=["peanut"])) as s:
             rids = await self.open_rest_ids(s, include_closed=False)
