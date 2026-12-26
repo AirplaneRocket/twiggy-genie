@@ -12,6 +12,7 @@ sizes: if a dish comes in several sizes at that restaurant (Regular, Large, Comb
 which, add_to_cart is refused until they choose.
 """
 
+import json
 import re
 from typing import Any
 
@@ -31,29 +32,66 @@ def _structured(resp: Any) -> dict:
     return {}
 
 
+def _items(sc: dict) -> list:
+    return sorted([str(i.get("dish_id")), i.get("qty")] for i in sc.get("items") or [] if isinstance(i, dict))
+
+
+def _error_code(resp: Any) -> str | None:
+    m = re.search(r'error_code\\?"\s*:\s*\\?"(\w+)', json.dumps(resp, default=str))
+    return m.group(1) if m else None
+
+
 def _ok(resp: Any) -> bool:
     return isinstance(resp, dict) and not resp.get("isError")
 
 
 def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
     state = tool_context.state
+    turn = state.get("turn", 0)
     if tool.name == "preview_order" and _ok(tool_response):
         sc = _structured(tool_response)
         if sc.get("confirmation_id"):
-            state["last_preview"] = {
+            fresh = {
                 "confirmation_id": sc["confirmation_id"],
-                "turn": state.get("turn", 0),
+                "turn": turn,
                 "requires_ack": list(sc.get("requires_ack") or []),
                 "total": sc.get("total"),
                 "budget": sc.get("budget"),
+                "items": _items(sc),
             }
+            renew, state["expired_approval"] = state.get("expired_approval"), None
+            if renew and renew["turn"] == turn and all(renew[k] == fresh[k] for k in ("total", "items", "requires_ack")):
+                # The confirmation timed out while the user was saying yes to this exact cart in THIS message:
+                # their yes carries over to the fresh preview instead of asking them again.
+                state["last_preview"] = {**fresh, "turn": renew["preview_turn"]}
+                asked = renew.get("second_asked")
+                state["second_asked"] = {**asked, "confirmation_id": fresh["confirmation_id"]} if asked else None
+                state["second_pending"] = None
+            else:
+                state["last_preview"] = fresh
+                state["second_asked"] = None
+                # Over budget / high value: the app asks the amount question at the end of this preview turn
+                # (settle_second_question), so one yes to it places the order.
+                state["second_pending"] = ({"confirmation_id": fresh["confirmation_id"], "turn": turn}
+                                           if fresh["requires_ack"] else None)
+    elif tool.name == "place_order":
+        preview = state.get("last_preview") or {}
+        if _ok(tool_response):
+            state["last_preview"] = state["expired_approval"] = None
             state["second_asked"] = state["second_pending"] = None
+        elif _error_code(tool_response) == "CONFIRMATION_EXPIRED" and preview.get("confirmation_id") == args.get(
+                "confirmation_id"):
+            # before_tool let this call through, so the user approved this preview in this message.
+            state["expired_approval"] = {"turn": turn, "preview_turn": preview["turn"], "total": preview.get("total"),
+                                         "items": preview.get("items"), "requires_ack": preview.get("requires_ack"),
+                                         "second_asked": state.get("second_asked")}
     elif tool.name in MUTATING and _ok(tool_response):
         state["last_preview"] = None
         state["second_asked"] = state["second_pending"] = None
-    if tool.name in ("add_to_cart", "update_cart_item") and _ok(tool_response):
+    if tool.name in ("add_to_cart", "update_cart_item", "view_cart") and _ok(tool_response):
         sc = _structured(tool_response)
         state["cart_restaurant"] = sc.get("restaurant_id") if sc.get("items") else None
+        state["cart_dishes"] = [str(i.get("dish_id")) for i in sc.get("items") or [] if isinstance(i, dict)]
     if tool.name == "set_session_constraints" and _ok(tool_response):
         # Dishes shown before a new diet/allergy may no longer be safe to OFFER, but the user still saw them,
         # so keep them for the restaurant-choice check and only stop offering them until a search shows them again.
@@ -76,14 +114,19 @@ def _remember_shown(state: dict, sc: dict) -> None:
                 continue
             safe = d.get("safe_for_you") is True  # fail closed: only dishes the server marked safe can be offered
             if d["id"] in seen:  # keep the first-seen turn; refresh what can change
-                seen[d["id"]] = {**seen[d["id"]], "safe": safe, "price": d.get("price"), "eta": eta}
+                seen[d["id"]] = {**seen[d["id"]], **_facts(d, eta), "safe": safe}
             else:
                 seen[d["id"]] = {"name": d.get("name", ""), "restaurant_id": d.get("restaurant_id"),
-                                 "restaurant": rname or "", "price": d.get("price"), "eta": eta, "turn": turn,
-                                 "safe": safe}
+                                 "restaurant": rname or "", **_facts(d, eta), "turn": turn, "safe": safe}
     if len(seen) > MAX_SEEN:  # keep the newest
         seen = dict(sorted(seen.items(), key=lambda kv: kv[1]["turn"])[-MAX_SEEN:])
     state["seen_dishes"] = seen
+
+
+def _facts(d: dict, restaurant_eta: Any) -> dict:
+    """What can change between sightings, and what tells same-name dishes apart (the dataset has no descriptions)."""
+    return {"price": d.get("price"), "eta": d.get("eta_minutes") or restaurant_eta, "rating": d.get("rating"),
+            "spice_level": d.get("spice_level")}
 
 
 def _base(name: str) -> str:
@@ -127,6 +170,36 @@ def _restaurant_choice(state: dict, dish_id: str) -> dict | None:
                    f"Call show_options with [{ids}] so they can tap one, then "
                    f'ask ONE short question, nothing else: "From {options}?" Add it after they choose.',
     }
+
+
+_FRESH_CART = re.compile(r"\b(replace|clear|empty|start over|new cart|start (a )?new|switch|discard|remove (the )?"
+                         r"(old|other|previous|existing))\b", re.IGNORECASE)
+
+
+def _known_dish(state: dict, dish_id: str) -> dict | None:
+    """Genie may only add dishes a search, a menu or the cart showed in this chat: never a guessed id."""
+    if dish_id in (state.get("seen_dishes") or {}) or dish_id in (state.get("cart_dishes") or []):
+        return None
+    return {"isError": True, "error_code": "LOOK_UP_DISH_FIRST",
+            "message": "Not added: that dish_id did not come from a search, menu or the cart in this chat. Never "
+                       "guess ids. Search or open the restaurant's menu, then add using a dish_id from the results."}
+
+
+def _replace_ok(state: dict, dish_id: str, replace: bool) -> dict | None:
+    """replace_cart=true empties the user's cart: only when they asked for it or said yes to Genie asking."""
+    dish = (state.get("seen_dishes") or {}).get(dish_id) or {}
+    cart = state.get("cart_restaurant")
+    if not replace or (cart and cart == dish.get("restaurant_id")) or (cart is None and "cart_dishes" in state):
+        return None  # nothing would be lost: same restaurant, or a cart known to be empty
+    if _FRESH_CART.search(state.get("last_user_text") or ""):
+        return None
+    said = (state.get("last_genie_text") or "").lower()
+    if state.get("user_affirmed") and "cart" in said and _FRESH_CART.search(said):
+        return None
+    return {"isError": True, "error_code": "ASK_REPLACE_CART",
+            "message": "Not added: replace_cart would empty the user's cart, which has items from another restaurant. "
+                       "Ask ONE short question first, e.g. \"Your cart has items from another restaurant. Start a "
+                       "new cart with this instead?\" Replace only after they say yes."}
 
 
 def _size_label(name: str) -> str:
@@ -230,7 +303,8 @@ def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     state = tool_context.state
     if tool.name == "add_to_cart":
         dish_id = str(args.get("dish_id") or "")
-        return _restaurant_choice(state, dish_id) or _size_choice(state, dish_id)
+        return (_known_dish(state, dish_id) or _replace_ok(state, dish_id, bool(args.get("replace_cart")))
+                or _restaurant_choice(state, dish_id) or _size_choice(state, dish_id))
     if tool.name != "place_order":
         return None
     turn = state.get("turn", 0)

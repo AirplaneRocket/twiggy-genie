@@ -1,11 +1,13 @@
 """Twiggy MCP server (Streamable HTTP at /mcp). Every tool acts for the bearer token's user."""
 
 import json
+import logging
 import time
 from collections.abc import Callable
 from typing import Annotated, Any, TypeVar
 
 import anyio
+from sqlalchemy.exc import OperationalError
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
@@ -23,6 +25,7 @@ from app.core.schemas import (
 from app.db import load_user, sessions
 from app.models import User
 
+log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 INSTRUCTIONS = """Twiggy food ordering for the signed-in user (Indian cities, prices in rupees).
@@ -54,6 +57,22 @@ def build_mcp() -> FastMCP:
     return mcp
 
 
+# Calls that are safe to repeat if the database drops the connection mid-query (Supabase's pooler sometimes
+# does). add_to_cart, update_cart_item, place_order and cancel_order are not: the first try may have committed.
+RETRY_SAFE = {"search_restaurants", "get_menu", "view_cart", "set_session_constraints", "preview_order",
+              "track_order", "list_orders"}
+
+
+def call_with_retry(work: Callable[[], T], retry: bool) -> T:
+    try:
+        return work()
+    except OperationalError:
+        if not retry:
+            raise
+        log.warning("database connection dropped; retrying once")
+        return work()  # a fresh session; pool_pre_ping hands out a live connection
+
+
 async def _run(ctx: Context, fn: Callable[..., T], *args: Any) -> T:
     """Resolve the caller and run a core function in a worker thread with its own DB session."""
     state = ctx.request_context.request.scope.get("state", {}) if ctx.request_context.request else {}
@@ -65,8 +84,9 @@ async def _run(ctx: Context, fn: Callable[..., T], *args: Any) -> T:
         with sessions.factory() as db:
             return fn(db, load_user(db, user_id), *args)
 
+    retry = getattr(fn, "__name__", "") in RETRY_SAFE  # the core function shares the tool's name
     try:
-        return await anyio.to_thread.run_sync(work)
+        return await anyio.to_thread.run_sync(lambda: call_with_retry(work, retry))
     except DomainError as e:
         raise ToolError(json.dumps(e.to_dict())) from None
 

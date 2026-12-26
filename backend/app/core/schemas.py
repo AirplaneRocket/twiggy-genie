@@ -339,6 +339,7 @@ class OrderOut(BaseModel):
     eta_minutes: int
     placed_at: datetime
     estimated_delivery_at: datetime
+    arrives_by: str = Field(description="Estimated arrival as the user's local clock time, e.g. '4:42 PM IST'. Quote this to the user.")
     timeline: list[TimelineEntry]
     address: AddressOut
     can_cancel: bool

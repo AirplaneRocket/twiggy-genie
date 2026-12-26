@@ -51,6 +51,14 @@ def test_place_happy_path(db, make_user, cheap_dish):
     assert [x.id for x in orders.list_orders(db, u)] == [o.id]
 
 
+def test_order_says_when_it_arrives_in_indian_time(db, make_user, cheap_dish):
+    from zoneinfo import ZoneInfo
+    u = _ready(db, make_user, cheap_dish, 1)
+    o = orders.place_order(db, u, orders.preview_order(db, u).confirmation_id)
+    local = o.estimated_delivery_at.astimezone(ZoneInfo("Asia/Kolkata"))
+    assert o.arrives_by == local.strftime("%I:%M %p IST").lstrip("0")
+
+
 def test_confirmation_single_use(db, make_user, cheap_dish):
     u = _ready(db, make_user, cheap_dish)
     p = orders.preview_order(db, u)

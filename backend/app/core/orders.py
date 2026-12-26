@@ -3,6 +3,7 @@
 import hashlib
 import secrets
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,6 +18,7 @@ from app.core.schemas import AddressOut, OrderItemOut, OrderOut, PreviewOut, Tim
 from app.models import Order, OrderPreview, User, aware, utcnow
 
 PREVIEW_TTL = timedelta(minutes=10)
+IST = ZoneInfo("Asia/Kolkata")  # every city in the dataset is in India
 HIGH_VALUE_THRESHOLD = 2000
 CANCELLABLE = ("PLACED", "ACCEPTED", "PREPARING")
 TERMINAL = ("DELIVERED", "CANCELLED")
@@ -184,11 +186,13 @@ def order_out(order: Order, now: datetime | None = None, restaurant=None) -> Ord
     restaurant = restaurant or order.restaurant
     status = status_at(order, now)
     delivered_secs = _offsets(order, _scale(None))[-1][1]
+    arrives = aware(order.placed_at) + timedelta(seconds=delivered_secs)
     return OrderOut(
         id=order.id, status=status, restaurant_id=order.restaurant_id, restaurant_name=safe_restaurant_name(restaurant),
         items=[OrderItemOut(**i) for i in order.items], subtotal=order.subtotal, delivery_fee=order.delivery_fee,
         total=order.total, eta_minutes=order.eta_minutes, placed_at=aware(order.placed_at),
-        estimated_delivery_at=aware(order.placed_at) + timedelta(seconds=delivered_secs),
+        estimated_delivery_at=arrives,
+        arrives_by=arrives.astimezone(IST).strftime("%I:%M %p IST").lstrip("0"),
         timeline=_timeline(order, now), address=AddressOut(**order.address), can_cancel=status in CANCELLABLE,
     )
 

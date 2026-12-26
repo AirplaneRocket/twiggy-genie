@@ -135,7 +135,7 @@ def test_tool_summaries_read_plainly():
     prev = {"structuredContent": {"confirmation_id": "c1", "total": 272, "requires_ack": []}}
     assert _summary(prev) == (True, "₹272, waiting for your yes")
     ack = {"structuredContent": {"confirmation_id": "c1", "total": 2400, "requires_ack": ["HIGH_VALUE"]}}
-    assert _summary(ack) == (True, "₹2,400, needs a second yes (high value)")
+    assert _summary(ack) == (True, "₹2,400, above ₹2,000, needs your OK on the amount")
     assert _summary({"structuredContent": {"results": [1]}}) == (True, "1 restaurant")
     assert _summary({"structuredContent": {"items": [1, 2], "total": 500}}) == (True, "2 items, ₹500")
 

@@ -64,7 +64,7 @@ def _rs(n: Any) -> str:
 
 # Code-level holds from guard.py: expected steps of the conversation, shown calmly in the UI.
 HELD = {"USER_CONFIRMATION_REQUIRED": "waiting for your yes", "ASK_WHICH_RESTAURANT": "asked you which restaurant",
-        "ASK_WHICH_SIZE": "asked you which size"}
+        "ASK_WHICH_SIZE": "asked you which size", "ASK_REPLACE_CART": "asked before emptying your cart"}
 
 
 def _summary(response: Any) -> tuple[bool, str]:
@@ -87,8 +87,8 @@ def _summary(response: Any) -> tuple[bool, str]:
         if "confirmation_id" in sc:
             acks = sc.get("requires_ack") or []
             if acks:
-                why = ", ".join({"HIGH_VALUE": "high value", "OVER_BUDGET": "over budget"}.get(a, a) for a in acks)
-                return True, f"{_rs(sc.get('total'))}, needs a second yes ({why})"
+                why = ", ".join({"HIGH_VALUE": "above ₹2,000", "OVER_BUDGET": "over your budget"}.get(a, a) for a in acks)
+                return True, f"{_rs(sc.get('total'))}, {why}, needs your OK on the amount"
             return True, f"{_rs(sc.get('total'))}, waiting for your yes"
         if "status" in sc and "id" in sc:
             return True, f"order #{sc['id']} {sc['status']}"

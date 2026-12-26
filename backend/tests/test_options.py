@@ -19,8 +19,10 @@ def ctx(seen=None):
 def test_options_are_real_dishes_the_user_was_shown():
     r = show_options(["D1", "D_FAKE", "D9"], ctx())
     assert r["options"] == [
-        {"dish_id": "D1", "name": "Medu Vada", "restaurant": "Sweet Corner 85", "price": 341, "eta_minutes": 28},
-        {"dish_id": "D9", "name": "Medu Vada (Combo)", "restaurant": "Chaat Hub 1", "price": 286, "eta_minutes": 40},
+        {"dish_id": "D1", "name": "Medu Vada", "restaurant": "Sweet Corner 85", "price": 341, "eta_minutes": 28,
+         "rating": None, "spice_level": None},
+        {"dish_id": "D9", "name": "Medu Vada (Combo)", "restaurant": "Chaat Hub 1", "price": 286, "eta_minutes": 40,
+         "rating": None, "spice_level": None},
     ]
 
 
@@ -71,3 +73,13 @@ def test_options_remember_what_the_user_was_offered_and_when():
     c.state["turn"] = 2
     show_options(["D3", "D_FAKE"], c)
     assert c.state["offered_dishes"] == {"D3": 2}
+
+
+def test_options_carry_what_tells_same_name_dishes_apart():
+    c = SimpleNamespace(state={"turn": 1})
+    after_tool(SimpleNamespace(name="get_menu"), {}, c, {"isError": False, "structuredContent": {
+        "restaurant": {"name": "Dragon Hub 67", "eta_minutes": 50},
+        "dishes": [{"id": "T1", "name": "Schezwan Fried Rice (Regular)", "restaurant_id": "R67", "price": 341,
+                    "rating": 4.4, "spice_level": 5, "eta_minutes": 38, "safe_for_you": True}]}})
+    o = show_options(["T1"], c)["options"][0]
+    assert (o["rating"], o["spice_level"], o["eta_minutes"]) == (4.4, 5, 38)  # the dish's own ETA, not the place's

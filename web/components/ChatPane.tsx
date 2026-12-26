@@ -288,7 +288,10 @@ function OptionList({ options, onPick }: { options: DishOption[]; onPick: (text:
                 <span className="font-semibold">{b.title}</span>
                 <span className="shrink-0 font-semibold tabular-nums">{b.price}</span>
               </span>
-              <span className="block text-sm text-ink-soft">{b.detail}</span>
+              <span className="flex items-baseline justify-between gap-3 text-sm text-ink-soft">
+                <span>{b.detail}</span>
+                {b.facts && <span className="shrink-0">{b.facts}</span>}
+              </span>
             </button>
           </li>
         );

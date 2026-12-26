@@ -302,7 +302,7 @@ def test_backend_writes_the_amount_question_itself():
 
 def test_no_question_when_nothing_is_pending():
     c = ctx()
-    preview(c, PREVIEW_OVER, turn=1)
+    preview(c, PREVIEW_OK, turn=1)  # within budget: no amount question
     assert settle_second_question(c.state, True) == ({}, None)
 
 
@@ -454,3 +454,126 @@ def test_genie_suggesting_one_twin_by_price_allows_yes():
     c = ctx(last_genie_text="Shall I add Schezwan Fried Rice (Regular) for Rs 272?")
     twins(c)
     assert add(c, "T2", "yes") is None
+
+
+# ---------- one yes for over-budget orders, expiry, after placing ----------
+
+ITEMS = [{"dish_id": "E1", "qty": 1}, {"dish_id": "S1", "qty": 1}]
+
+
+def _pv(cid, total=750, items=ITEMS, ack=("OVER_BUDGET",)):
+    return {"isError": False, "structuredContent": {"confirmation_id": cid, "requires_ack": list(ack),
+                                                    "total": total, "budget": 500, "items": items}}
+
+
+EXPIRED = {"isError": True, "content": [{"type": "text", "text": "Error executing tool place_order: "
+           '{"error_code": "CONFIRMATION_EXPIRED", "message": "Preview expired."}'}]}
+
+
+def test_over_budget_preview_asks_the_amount_question_itself_so_one_yes_places():
+    c = ctx(negative_turns=[])
+    preview(c, _pv("cnf_a"), turn=1)
+    assert deliver(c) == "That's Rs 750, above your Rs 500 budget. Still go ahead?"
+    assert awaiting_confirmation(c.state)["stage"] == "second"
+    c.state.update(turn=2, user_affirmed=True, affirm_turns=[2])
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_a", "acknowledge_over_budget": True}, c) is None
+
+
+def test_question_in_between_means_the_amount_is_asked_again():
+    c = ctx(negative_turns=[])
+    preview(c, _pv("cnf_a"), turn=1)
+    deliver(c)
+    c.state.update(turn=3, user_affirmed=True, affirm_turns=[3])  # turn 2 was "what's the ETA?"
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_a", "acknowledge_over_budget": True}, c)
+
+
+def test_preview_turn_that_failed_asks_nothing():
+    c = ctx(negative_turns=[])
+    preview(c, _pv("cnf_a"), turn=1)
+    assert deliver(c, turn_ok=False) is None
+    c.state.update(turn=2, user_affirmed=True, affirm_turns=[2])
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_a", "acknowledge_over_budget": True}, c)
+
+
+def _approved_then_expired(c):
+    preview(c, _pv("cnf_a"), turn=1)
+    deliver(c)
+    c.state.update(turn=2, user_affirmed=True, affirm_turns=[2])
+    args = {"confirmation_id": "cnf_a", "acknowledge_over_budget": True}
+    assert before_tool(tool("place_order"), args, c) is None
+    after_tool(tool("place_order"), args, c, EXPIRED)
+
+
+def test_expired_confirmation_for_the_same_cart_keeps_the_users_yes():
+    c = ctx(negative_turns=[])
+    _approved_then_expired(c)
+    after_tool(tool("preview_order"), {}, c, _pv("cnf_b"))
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_b", "acknowledge_over_budget": True}, c) is None
+
+
+def test_expired_confirmation_with_a_different_cart_needs_a_new_yes():
+    c = ctx(negative_turns=[])
+    _approved_then_expired(c)
+    after_tool(tool("preview_order"), {}, c, _pv("cnf_b", total=900))
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_b", "acknowledge_over_budget": True}, c)
+
+
+def test_expired_yes_does_not_carry_into_a_later_message():
+    c = ctx(negative_turns=[])
+    _approved_then_expired(c)
+    c.state.update(turn=3, user_affirmed=False, affirm_turns=[2])
+    after_tool(tool("preview_order"), {}, c, _pv("cnf_b"))
+    c.state.update(turn=3)
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_b", "acknowledge_over_budget": True}, c)
+
+
+def test_placed_order_leaves_nothing_to_confirm():
+    c = ctx(negative_turns=[])
+    preview(c, PREVIEW_OK, turn=1)
+    c.state.update(turn=2, user_affirmed=True, affirm_turns=[2])
+    after_tool(tool("place_order"), {"confirmation_id": "cnf_1"}, c,
+               {"isError": False, "structuredContent": {"id": 86, "status": "PLACED"}})
+    assert awaiting_confirmation(c.state) is None
+    c.state.update(turn=3)
+    assert awaiting_confirmation(c.state) is None
+
+
+# ---------- no guessed dish ids, no silent cart wipe ----------
+
+def test_dish_never_shown_cannot_be_added():
+    c = ctx()
+    shown(c)
+    r = add(c, "D0002", "add chettinad chicken")
+    assert r and r["error_code"] == "LOOK_UP_DISH_FIRST"
+
+
+def test_dish_already_in_the_cart_can_be_added_again():
+    c = ctx(turn=1)
+    after_tool(tool("view_cart"), {}, c, {"isError": False, "structuredContent": {
+        "restaurant_id": "R9", "items": [{"dish_id": "D77", "qty": 1}]}})
+    assert add(c, "D77", "one more of that") is None
+
+
+def replace(c, dish_id, text, genie="", turn=2):
+    c.state.update(turn=turn, last_user_text=text, last_genie_text=genie, user_affirmed=text.startswith("yes"))
+    return before_tool(tool("add_to_cart"), {"dish_id": dish_id, "replace_cart": True}, c)
+
+
+def test_emptying_another_restaurants_cart_needs_the_users_ok():
+    c = ctx(cart_restaurant="R001")
+    shown(c)
+    r = replace(c, "D2", "add idli sambar")
+    assert r and r["error_code"] == "ASK_REPLACE_CART"
+
+
+def test_user_asking_for_a_fresh_cart_allows_replacing():
+    c = ctx(cart_restaurant="R001")
+    shown(c)
+    assert replace(c, "D2", "clear my cart and add idli sambar") is None
+
+
+def test_yes_to_genies_new_cart_question_allows_replacing():
+    c = ctx(cart_restaurant="R001")
+    shown(c)
+    assert replace(c, "D2", "yes", genie="Your cart has items from Chaat Hub 1. Start a new cart instead?") is None
+    assert replace(c, "D2", "yes", genie="Shall I add idli sambar?") is not None

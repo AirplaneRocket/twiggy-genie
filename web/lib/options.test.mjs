@@ -19,3 +19,14 @@ test("a missing ETA is left out rather than shown as a blank", () => {
   assert.equal(b.detail, "Sweet Corner 85");
   assert.equal(b.price, "₹1,341");
 });
+
+test("rating and spice are shown, so two dishes with one name can be told apart", () => {
+  const b = optionButton({ dish_id: "T1", name: "Schezwan Fried Rice (Regular)", restaurant: "Dragon Hub 67", price: 341,
+    eta_minutes: 38, rating: 4.4, spice_level: 5 });
+  assert.equal(b.detail, "Dragon Hub 67, about 38 min");
+  assert.equal(b.facts, "★ 4.4, very spicy");
+  const mild = optionButton({ dish_id: "T2", name: "Curd Rice", restaurant: "X", price: 99, eta_minutes: null, rating: 3.6, spice_level: 1 });
+  assert.equal(mild.facts, "★ 3.6, mild");
+  const none = optionButton({ dish_id: "T3", name: "Idli", restaurant: "X", price: 99, eta_minutes: null });
+  assert.equal(none.facts, "");
+});

@@ -19,7 +19,8 @@ def show_options(dish_ids: list[str], tool_context: Any) -> dict:
             used.add(i)
             d = seen[i]
             options.append({"dish_id": i, "name": d.get("name", ""), "restaurant": d.get("restaurant", ""),
-                            "price": d.get("price"), "eta_minutes": d.get("eta")})
+                            "price": d.get("price"), "eta_minutes": d.get("eta"), "rating": d.get("rating"),
+                            "spice_level": d.get("spice_level")})
     if not options:
         return {"error": "None of those dishes came from a search or menu in this chat, or they are not safe for the user "
                          "now. Search first, then show options using safe dish ids from the results."}
