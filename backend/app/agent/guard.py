@@ -45,10 +45,10 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
                 "total": sc.get("total"),
                 "budget": sc.get("budget"),
             }
-            state["second_asked"] = None
+            state["second_asked"] = state["second_pending"] = None
     elif tool.name in MUTATING and _ok(tool_response):
         state["last_preview"] = None
-        state["second_asked"] = None
+        state["second_asked"] = state["second_pending"] = None
     if tool.name in ("add_to_cart", "update_cart_item") and _ok(tool_response):
         sc = _structured(tool_response)
         state["cart_restaurant"] = sc.get("restaurant_id") if sc.get("items") else None
@@ -171,8 +171,9 @@ def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     needs_second = bool(preview.get("requires_ack")) or args.get("acknowledge_high_value") or args.get(
         "acknowledge_over_budget")
     if needs_second and not _second_was_asked(state, preview, turn):
-        # The guard asks the amount question itself, so the second yes is bound to that exact question.
-        state["second_asked"] = {"confirmation_id": preview["confirmation_id"], "turn": turn}
+        # The guard names the amount question. It counts as asked only once Genie's reply has actually said
+        # it (second_question_delivered, run at the end of the turn), and only the very next yes answers it.
+        state["second_pending"] = {"confirmation_id": preview["confirmation_id"], "turn": turn}
         return _block("this order is over budget or above Rs 2000, so it needs a second, separate yes.",
                       _second_question(preview))
     return None
@@ -180,7 +181,27 @@ def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
 
 def _second_was_asked(state: dict, preview: dict, turn: int) -> bool:
     asked = state.get("second_asked") or {}
-    return asked.get("confirmation_id") == preview.get("confirmation_id") and asked.get("turn", turn) < turn
+    return asked.get("confirmation_id") == preview.get("confirmation_id") and asked.get("turn", -9) + 1 == turn
+
+
+def _says_amount(text: str, total: Any) -> bool:
+    if not isinstance(total, int):
+        return False
+    plain = re.sub(r"(?<=\d),(?=\d)", "", text or "")
+    return re.search(rf"(?<!\d){total}(?!\d)", plain) is not None
+
+
+def second_question_delivered(state: dict, final_text: str) -> dict:
+    """End-of-turn state delta: promote a pending amount question to 'asked' only if Genie's reply said the
+    amount. Anything else (stall, error, a different reply) drops it, so the next yes can't approve it."""
+    pending = state.get("second_pending")
+    if not pending:
+        return {}
+    preview = state.get("last_preview") or {}
+    delta: dict = {"second_pending": None}
+    if pending.get("confirmation_id") == preview.get("confirmation_id") and _says_amount(final_text, preview.get("total")):
+        delta["second_asked"] = {"confirmation_id": pending["confirmation_id"], "turn": pending["turn"]}
+    return delta
 
 
 def awaiting_confirmation(state: dict) -> dict | None:
@@ -191,5 +212,6 @@ def awaiting_confirmation(state: dict) -> dict | None:
     preview, _ = live
     acks = list(preview.get("requires_ack") or [])
     asked = state.get("second_asked") or {}
-    stage = "second" if acks and asked.get("confirmation_id") == preview.get("confirmation_id") else "first"
+    just_asked = asked.get("confirmation_id") == preview.get("confirmation_id") and asked.get("turn") == state.get("turn", 0)
+    stage = "second" if acks and just_asked else "first"
     return {"stage": stage, "total": preview.get("total"), "budget": preview.get("budget"), "requires_ack": acks}

@@ -10,13 +10,14 @@ from typing import Any
 
 from google.adk.agents import LlmAgent
 from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.events import Event, EventActions
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.adk.tools.mcp_tool.mcp_session_manager import StreamableHTTPConnectionParams
 from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
 from google.genai import types
 
-from app.agent.guard import after_tool, awaiting_confirmation, before_tool
+from app.agent.guard import after_tool, awaiting_confirmation, before_tool, second_question_delivered
 from app.agent.lexicon import detect_language, is_affirmative, is_negative
 from app.agent.prompt import INSTRUCTION
 from app.config import get_settings
@@ -261,10 +262,22 @@ class Genie:
         if tr.last_order_id:
             yield {"type": "order_placed", "order_id": tr.last_order_id}
         else:
+            await self._settle_second_question(str(user_id), sess.id, tr.final_text)
             confirm = await self._awaiting(str(user_id), sess.id)
             if confirm:
                 yield {"type": "confirm", **confirm}
         yield {"type": "done", "text": tr.final_text}
+
+    async def _settle_second_question(self, user_id: str, session_id: str, final_text: str) -> None:
+        """Count the guard's amount question as asked only if this turn's reply actually said it."""
+        try:
+            sess = await self.sessions.get_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
+            delta = second_question_delivered(dict(sess.state), final_text) if sess else {}
+            if delta:
+                await self.sessions.append_event(sess, Event(author="system", invocation_id=uuid.uuid4().hex,
+                                                             actions=EventActions(state_delta=delta)))
+        except Exception:  # fails closed: the question stays un-asked and the guard asks it again
+            log.warning("settling the amount question failed", exc_info=True)
 
     async def _awaiting(self, user_id: str, session_id: str) -> dict | None:
         """Is a preview waiting for the user's yes after this turn? The web app shows confirm buttons if so."""
