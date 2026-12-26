@@ -20,6 +20,8 @@ services:
       # Plain settings
       - key: MODEL_TEXT
         value: gemini-3.1-flash-lite
+      - key: MODEL_FALLBACK    # free quotas are per model: Genie switches here when MODEL_TEXT's daily quota is spent
+        value: gemini-3.5-flash-lite
       - key: EVAL_TOKEN_ENABLED
         value: "true"
       - key: SIM_SCALE

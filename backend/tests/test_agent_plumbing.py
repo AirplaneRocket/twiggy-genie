@@ -319,3 +319,46 @@ def test_options_tool_result_becomes_an_options_event():
     assert {"type": "options", "options": opts} in out
     row = next(o for o in out if o["type"] == "tool_result")
     assert row["ok"] and row["summary"] == "1 option"
+
+
+DAILY_QUOTA = ("429 RESOURCE_EXHAUSTED. Generate content requests per day limit exceeded on Free Tier. "
+               "quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+
+
+class _QuotaRunner:
+    calls = 0
+
+    async def run_async(self, **kw):
+        self.calls += 1
+        raise RuntimeError(DAILY_QUOTA)
+        yield  # pragma: no cover  (makes this an async generator)
+
+
+def test_daily_quota_is_told_apart_from_a_burst_limit():
+    from app.agent.genie import _is_daily_quota
+
+    assert _is_daily_quota(Exception(DAILY_QUOTA))
+    assert not _is_daily_quota(Exception("429 RESOURCE_EXHAUSTED. requests per minute"))
+    assert not _is_daily_quota(Exception("503 UNAVAILABLE"))
+
+
+async def test_daily_quota_moves_genie_to_the_fallback_model(monkeypatch):
+    from app.agent import genie
+
+    monkeypatch.setattr(genie.Genie, "_primary_out_until", 0.0)  # restored after the test
+    primary = _QuotaRunner()
+    g = _bare_genie(primary)
+    g.fallback_runner = _ScriptedRunner([ev([text("Hi from the backup")])])
+    out = [e async for e in g.run_turn(1, "t", None, "hello")]
+    assert not any(e["type"] == "error" for e in out)
+    assert any(e["type"] == "token" and "backup" in e["text"] for e in out)
+    # The next turn goes straight to the backup instead of waiting on the exhausted model again.
+    out = [e async for e in g.run_turn(1, "t", None, "hello again")]
+    assert primary.calls == 1 and not any(e["type"] == "error" for e in out)
+
+
+async def test_daily_quota_without_a_fallback_reports_busy():
+    g = _bare_genie(_QuotaRunner())
+    out = [e async for e in g.run_turn(1, "t", None, "hello")]
+    errors = [e["message"] for e in out if e["type"] == "error"]
+    assert errors and "today" in errors[0]

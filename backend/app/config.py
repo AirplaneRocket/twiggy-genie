@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     PUBLIC_BASE_URL: str = "http://localhost:8000"
     MCP_INTERNAL_URL: str = ""  # defaults to http://127.0.0.1:{PORT}/mcp
     MODEL_TEXT: str = "gemini-3.5-flash-lite"
+    MODEL_FALLBACK: str = ""  # used for the rest of the hour when MODEL_TEXT's daily free quota is spent
     MODEL_LIVE: str = ""
     CORS_ORIGINS: str = "http://localhost:3000"
     INIT_DB: bool = True  # create tables + seed on startup

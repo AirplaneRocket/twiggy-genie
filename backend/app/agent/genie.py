@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -192,11 +193,11 @@ def user_message(text: str) -> types.Content:
     return types.Content(role="user", parts=[types.Part(text=text), types.Part(text=_LANG_HINT[detect_language(text)])])
 
 
-def build_agent(toolset) -> LlmAgent:
+def build_agent(toolset, model: str | None = None) -> LlmAgent:
     s = get_settings()
     retry = types.HttpRetryOptions(attempts=5, initial_delay=2.0, max_delay=20.0, http_status_codes=[429, 500, 503])
     return LlmAgent(
-        name="genie", model=s.MODEL_TEXT, instruction=INSTRUCTION,
+        name="genie", model=model or s.MODEL_TEXT, instruction=INSTRUCTION,
         tools=([toolset] if toolset else []) + [show_options],
         before_tool_callback=before_tool, after_tool_callback=after_tool,
         generate_content_config=types.GenerateContentConfig(
@@ -205,6 +206,9 @@ def build_agent(toolset) -> LlmAgent:
 
 
 class Genie:
+    fallback_runner: Runner | None = None
+    _primary_out_until = 0.0  # monotonic time until which the main model's daily quota counts as spent
+
     def __init__(self) -> None:
         s = get_settings()
         if s.GEMINI_API_KEY:
@@ -218,6 +222,16 @@ class Genie:
         self.agent = build_agent(self.toolset)
         self.sessions = InMemorySessionService()
         self.runner = Runner(app_name=APP_NAME, agent=self.agent, session_service=self.sessions)
+        if s.MODEL_FALLBACK and s.MODEL_FALLBACK != s.MODEL_TEXT:
+            # Free-tier quotas are per model: when the main model's daily quota runs out, carry on with this one.
+            # Same name, tools and session store, so a conversation can move between them mid-way.
+            self.fallback_runner = Runner(app_name=APP_NAME, agent=build_agent(self.toolset, s.MODEL_FALLBACK),
+                                          session_service=self.sessions)
+
+    def _pick_runner(self):
+        if self.fallback_runner is not None and time.monotonic() < Genie._primary_out_until:
+            return self.fallback_runner
+        return self.runner
 
     async def close(self) -> None:
         await self.toolset.close()
@@ -240,9 +254,10 @@ class Genie:
         tr = EventTranslator()
         stalls = 0
         failed = False
+        runner = self._pick_runner()
         for attempt in range(4):
             emitted = False
-            agen = self.runner.run_async(
+            agen = runner.run_async(
                 user_id=str(user_id), session_id=sess.id, new_message=msg, state_delta=delta,
                 run_config=RunConfig(streaming_mode=StreamingMode.SSE, max_llm_calls=25),
             )
@@ -270,6 +285,16 @@ class Genie:
                 yield {"type": "error", "message": "Genie took too long to answer. Please try again."}
                 break
             except Exception as e:  # retry rate limits only if nothing reached the user yet
+                if not emitted and _is_daily_quota(e):
+                    if self.fallback_runner is not None and runner is not self.fallback_runner:
+                        log.warning("main model's daily quota is spent; using the fallback model for an hour")
+                        Genie._primary_out_until = time.monotonic() + 3600
+                        runner = self.fallback_runner
+                        continue
+                    log.warning("daily model quota spent and no fallback left")
+                    failed = True
+                    yield {"type": "error", "message": _friendly(e)}
+                    break
                 if not emitted and _is_rate_limit(e) and attempt < 3:
                     await asyncio.sleep(2 ** attempt * 3)
                     continue
@@ -283,7 +308,7 @@ class Genie:
                 except Exception:  # closing a half-finished ADK run must not mask the turn's result
                     log.debug("closing genie stream failed", exc_info=True)
         yield {"type": "usage", "prompt_tokens": tr.prompt_tokens, "output_tokens": tr.output_tokens,
-               "tool_calls": tr.tool_calls, "model": get_settings().MODEL_TEXT}
+               "tool_calls": tr.tool_calls, "model": _model_of(runner)}
         if tr.last_order_id:
             yield {"type": "order_placed", "order_id": tr.last_order_id}
         else:
@@ -325,6 +350,16 @@ class Genie:
         return awaiting_confirmation(dict(sess.state)) if sess else None
 
 
+def _is_daily_quota(e: Exception) -> bool:
+    """A spent per-day quota won't recover by waiting a few seconds, unlike a per-minute burst limit."""
+    s = str(e)
+    return "PerDay" in s or "per day" in s.lower()
+
+
+def _model_of(runner) -> str:
+    return getattr(getattr(runner, "agent", None), "model", None) or get_settings().MODEL_TEXT
+
+
 def _is_rate_limit(e: Exception) -> bool:
     s = f"{type(e).__name__} {e}"
     return any(k in s for k in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE")) or (
@@ -332,6 +367,8 @@ def _is_rate_limit(e: Exception) -> bool:
 
 
 def _friendly(e: Exception) -> str:
+    if _is_daily_quota(e):
+        return "Genie has used up today's free AI quota. Please try again in a few hours."
     if _is_rate_limit(e):
         return "Genie is getting too many requests right now. Please try again in a minute."
     return "Something went wrong while talking to Genie. Please try again."
