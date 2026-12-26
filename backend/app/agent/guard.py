@@ -45,8 +45,10 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
                 "total": sc.get("total"),
                 "budget": sc.get("budget"),
             }
+            state["second_asked"] = None
     elif tool.name in MUTATING and _ok(tool_response):
         state["last_preview"] = None
+        state["second_asked"] = None
     if tool.name in ("add_to_cart", "update_cart_item") and _ok(tool_response):
         sc = _structured(tool_response)
         state["cart_restaurant"] = sc.get("restaurant_id") if sc.get("items") else None
@@ -168,10 +170,17 @@ def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
                       'Answer what they said, then ask only "Shall I place this order?" and wait for a short yes.')
     needs_second = bool(preview.get("requires_ack")) or args.get("acknowledge_high_value") or args.get(
         "acknowledge_over_budget")
-    if needs_second and len(yeses) < 2:
+    if needs_second and not _second_was_asked(state, preview, turn):
+        # The guard asks the amount question itself, so the second yes is bound to that exact question.
+        state["second_asked"] = {"confirmation_id": preview["confirmation_id"], "turn": turn}
         return _block("this order is over budget or above Rs 2000, so it needs a second, separate yes.",
                       _second_question(preview))
     return None
+
+
+def _second_was_asked(state: dict, preview: dict, turn: int) -> bool:
+    asked = state.get("second_asked") or {}
+    return asked.get("confirmation_id") == preview.get("confirmation_id") and asked.get("turn", turn) < turn
 
 
 def awaiting_confirmation(state: dict) -> dict | None:
@@ -179,7 +188,8 @@ def awaiting_confirmation(state: dict) -> dict | None:
     live = _live_preview(state)
     if live is None:
         return None
-    preview, yeses = live
+    preview, _ = live
     acks = list(preview.get("requires_ack") or [])
-    stage = "second" if acks and yeses else "first"
+    asked = state.get("second_asked") or {}
+    stage = "second" if acks and asked.get("confirmation_id") == preview.get("confirmation_id") else "first"
     return {"stage": stage, "total": preview.get("total"), "budget": preview.get("budget"), "requires_ack": acks}

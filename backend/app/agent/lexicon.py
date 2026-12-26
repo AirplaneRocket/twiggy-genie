@@ -10,7 +10,7 @@ _NEGATIVE |= {"नहीं", "नही", "ना", "मत", "रुको", "
 _EDIT = {"but", "change", "swap", "instead", "lekin", "par", "badlo", "replace", "remove", "add", "make", "less",
          "more", "another", "different", "without", "except"}
 _STRONG = {"yes", "y", "yeah", "yep", "yup", "ya", "confirm", "confirmed", "ok", "okay", "k", "sure", "haan", "haa",
-           "han", "ha", "ji", "done", "chalega", "theek", "thik", "kar", "place", "ahead", "proceed", "absolutely",
+           "han", "ha", "ji", "chalega", "theek", "thik", "kar", "place", "ahead", "proceed", "absolutely",
            "definitely", "correct", "right", "perfect", "great", "bilkul", "zaroor", "agree", "agreed", "works",
            "approve", "approved",
            "हाँ", "हां", "हा", "जी", "ठीक", "बिल्कुल", "ज़रूर", "जरूर", "कर"}
@@ -39,6 +39,8 @@ def is_affirmative(text: str) -> bool:
     if not text or "?" in text or is_negative(text):
         return False
     toks = _tokens(text)
+    if toks == ["done"]:  # "done" alone is a yes; "I'm done" / "done for now" mean stop
+        return True
     if not toks or any(t in _EDIT for t in toks):
         return False
     return all(t in _STRONG or t in _FILLER for t in toks) and any(t in _STRONG for t in toks)

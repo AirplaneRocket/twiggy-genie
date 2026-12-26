@@ -59,3 +59,12 @@ def test_detect_language(text, lang):
 def test_web_confirm_buttons_send_a_clean_yes(text):
     # web/lib/confirm.ts sends exactly these; if they stop parsing as yes the buttons silently break.
     assert is_affirmative(text)
+
+
+@pytest.mark.parametrize("text", ["I'm done", "I am done with this", "done for now", "i am done", "ok i am done"])
+def test_done_meaning_stop_is_not_a_yes(text):
+    assert not is_affirmative(text)
+
+
+def test_done_on_its_own_is_still_a_yes():
+    assert is_affirmative("done") and is_affirmative("Done!")

@@ -119,8 +119,32 @@ def test_ack_two_yeses_with_a_question_between():
     c = ctx()
     preview(c, PREVIEW_ACK, turn=1)
     args = {"confirmation_id": "cnf_2", "acknowledge_high_value": True}
-    c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 4], negative_turns=[])
+    c.state.update(turn=2, user_affirmed=True, affirm_turns=[2], negative_turns=[])
+    assert before_tool(tool("place_order"), args, c)  # guard asks the amount question
+    c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 4])  # turn 3 was "what's the ETA?"
     assert before_tool(tool("place_order"), args, c) is None
+
+
+def test_yeses_to_other_questions_never_approve_an_over_budget_order():
+    # The amount question was never asked: two stray yeses after the preview must not place it.
+    c = ctx()
+    preview(c, PREVIEW_OVER, turn=1)
+    c.state.update(turn=3, user_affirmed=True, affirm_turns=[2, 3], negative_turns=[])
+    r = before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
+    assert r and "Rs 682" in r["message"]
+    c.state.update(turn=4, affirm_turns=[2, 3, 4])
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c) is None
+
+
+def test_new_preview_forgets_the_amount_question():
+    c = ctx()
+    preview(c, PREVIEW_OVER, turn=1)
+    c.state.update(turn=2, user_affirmed=True, affirm_turns=[2], negative_turns=[])
+    before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
+    preview(c, {"isError": False, "structuredContent": {"confirmation_id": "cnf_4", "requires_ack": ["OVER_BUDGET"],
+                                                         "total": 700, "budget": 500}}, turn=3)
+    c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 4])
+    assert before_tool(tool("place_order"), {"confirmation_id": "cnf_4", "acknowledge_over_budget": True}, c)
 
 
 def test_first_yes_block_tells_genie_the_exact_budget_question():
@@ -139,7 +163,9 @@ def test_awaiting_confirmation_stages():
     c.state.update(affirm_turns=[], negative_turns=[])
     assert awaiting_confirmation(c.state) == {"stage": "first", "total": 682, "budget": 500,
                                               "requires_ack": ["OVER_BUDGET"]}
-    c.state.update(turn=2, affirm_turns=[2])
+    c.state.update(turn=2, affirm_turns=[2], user_affirmed=True)
+    assert awaiting_confirmation(c.state)["stage"] == "first"  # a yes alone doesn't mean the amount was asked
+    before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
     assert awaiting_confirmation(c.state)["stage"] == "second"
     c.state.update(turn=3, negative_turns=[3])
     assert awaiting_confirmation(c.state) is None
