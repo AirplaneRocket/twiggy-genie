@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from app.agent.guard import after_tool, awaiting_confirmation, before_tool, second_question_delivered
+from app.agent.guard import after_tool, awaiting_confirmation, before_tool, settle_second_question
 
 
 def ctx(**state):
@@ -18,8 +18,10 @@ PREVIEW_OVER = {"isError": False, "structuredContent": {"confirmation_id": "cnf_
                                                         "total": 682, "budget": 500}}
 
 
-def deliver(c, reply):
-    c.state.update(second_question_delivered(c.state, reply))
+def deliver(c, turn_ok=True):
+    delta, question = settle_second_question(c.state, turn_ok)
+    c.state.update(delta)
+    return question
 
 
 def preview(c, response=PREVIEW_OK, turn=1):
@@ -67,10 +69,10 @@ def test_ack_needs_two_separate_yeses():
     c.state.update(turn=2, user_affirmed=True, affirm_turns=[2])
     args = {"confirmation_id": "cnf_2", "acknowledge_high_value": True}
     assert before_tool(tool("place_order"), args, c)
-    deliver(c, "This is a large order. Are you sure?")  # no amount: the question doesn't count
+    deliver(c, turn_ok=False)  # the turn failed: the question was never shown
     c.state.update(turn=3, user_affirmed=True, affirm_turns=[2, 3])
     assert before_tool(tool("place_order"), args, c)
-    deliver(c, "That's a large order of Rs 2,450. Still go ahead?")
+    assert deliver(c) == "That's a large order of Rs 2,450. Still go ahead?"
     c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 3, 4])
     assert before_tool(tool("place_order"), args, c) is None
 
@@ -130,11 +132,11 @@ def test_second_yes_must_answer_the_question_just_asked():
     args = {"confirmation_id": "cnf_2", "acknowledge_high_value": True}
     c.state.update(turn=2, user_affirmed=True, affirm_turns=[2], negative_turns=[])
     assert before_tool(tool("place_order"), args, c)
-    deliver(c, "That's Rs 2450. Still go ahead?")
+    deliver(c)
     # turn 3 was "what's the ETA?", turn 4 "yes": the amount question is asked again
     c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 4])
     assert before_tool(tool("place_order"), args, c)
-    deliver(c, "That's Rs 2,450. Still go ahead?")
+    deliver(c)
     c.state.update(turn=5, affirm_turns=[2, 4, 5])
     assert before_tool(tool("place_order"), args, c) is None
 
@@ -144,7 +146,7 @@ def test_question_lost_to_a_stalled_reply_does_not_count():
     preview(c, PREVIEW_OVER, turn=1)
     c.state.update(turn=2, user_affirmed=True, affirm_turns=[2], negative_turns=[])
     assert before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
-    deliver(c, "")  # the stream stalled before Genie said anything
+    deliver(c, turn_ok=False)  # the stream stalled before Genie said anything
     c.state.update(turn=3, affirm_turns=[2, 3])
     assert before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
 
@@ -155,7 +157,7 @@ def test_yeses_to_other_questions_never_approve_an_over_budget_order():
     c.state.update(turn=3, user_affirmed=True, affirm_turns=[2, 3], negative_turns=[])
     r = before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
     assert r and "Rs 682" in r["message"]
-    deliver(c, "That's Rs 682, above your Rs 500 budget. Still go ahead?")
+    deliver(c)
     c.state.update(turn=4, affirm_turns=[2, 3, 4])
     assert before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c) is None
 
@@ -165,7 +167,7 @@ def test_new_preview_forgets_the_amount_question():
     preview(c, PREVIEW_OVER, turn=1)
     c.state.update(turn=2, user_affirmed=True, affirm_turns=[2], negative_turns=[])
     before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
-    deliver(c, "That's Rs 682, above your Rs 500 budget. Still go ahead?")
+    deliver(c)
     preview(c, {"isError": False, "structuredContent": {"confirmation_id": "cnf_4", "requires_ack": ["OVER_BUDGET"],
                                                          "total": 700, "budget": 500}}, turn=3)
     c.state.update(turn=4, user_affirmed=True, affirm_turns=[2, 4])
@@ -192,7 +194,7 @@ def test_awaiting_confirmation_stages():
     assert awaiting_confirmation(c.state)["stage"] == "first"  # a yes alone doesn't mean the amount was asked
     before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
     assert awaiting_confirmation(c.state)["stage"] == "first"  # held, but not yet shown to the user
-    deliver(c, "That's Rs 682, above your Rs 500 budget. Still go ahead?")
+    deliver(c)
     assert awaiting_confirmation(c.state)["stage"] == "second"
     c.state.update(turn=3, negative_turns=[3])
     assert awaiting_confirmation(c.state) is None
@@ -276,3 +278,19 @@ def test_research_does_not_hide_that_the_user_saw_the_list():
     shown(c, turn=1)
     shown(c, turn=2)  # Genie searched again in the user's "medu vada" turn
     assert add(c, "D1", "medu vada")
+
+
+def test_backend_writes_the_amount_question_itself():
+    c = ctx()
+    preview(c, PREVIEW_OVER, turn=1)
+    c.state.update(turn=2, user_affirmed=True, affirm_turns=[2], negative_turns=[])
+    r = before_tool(tool("place_order"), {"confirmation_id": "cnf_3", "acknowledge_over_budget": True}, c)
+    assert "do not ask" in r["message"].lower()
+    assert deliver(c) == "That's Rs 682, above your Rs 500 budget. Still go ahead?"
+    assert deliver(c) is None  # only once
+
+
+def test_no_question_when_nothing_is_pending():
+    c = ctx()
+    preview(c, PREVIEW_OVER, turn=1)
+    assert settle_second_question(c.state, True) == ({}, None)

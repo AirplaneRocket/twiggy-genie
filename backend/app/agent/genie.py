@@ -17,7 +17,7 @@ from google.adk.tools.mcp_tool.mcp_session_manager import StreamableHTTPConnecti
 from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
 from google.genai import types
 
-from app.agent.guard import after_tool, awaiting_confirmation, before_tool, second_question_delivered
+from app.agent.guard import after_tool, awaiting_confirmation, before_tool, settle_second_question
 from app.agent.lexicon import detect_language, is_affirmative, is_negative
 from app.agent.prompt import INSTRUCTION
 from app.config import get_settings
@@ -217,6 +217,7 @@ class Genie:
         msg = user_message(text)
         tr = EventTranslator()
         stalls = 0
+        failed = False
         for attempt in range(4):
             emitted = False
             agen = self.runner.run_async(
@@ -243,6 +244,7 @@ class Genie:
                     log.warning("genie stream stalled; retrying once")
                     continue
                 log.warning("genie stream stalled after %ss", STALL_SECONDS)
+                failed = True
                 yield {"type": "error", "message": "Genie took too long to answer. Please try again."}
                 break
             except Exception as e:  # retry rate limits only if nothing reached the user yet
@@ -250,6 +252,7 @@ class Genie:
                     await asyncio.sleep(2 ** attempt * 3)
                     continue
                 log.exception("genie turn failed")
+                failed = True
                 yield {"type": "error", "message": _friendly(e)}
                 break
             finally:
@@ -262,22 +265,33 @@ class Genie:
         if tr.last_order_id:
             yield {"type": "order_placed", "order_id": tr.last_order_id}
         else:
-            await self._settle_second_question(str(user_id), sess.id, tr.final_text)
+            question = await self._settle_second_question(str(user_id), sess.id, not failed)
+            if question:
+                yield {"type": "token", "text": f"\n\n{question}"}
+                tr.final_text = f"{tr.final_text}\n\n{question}".strip()
             confirm = await self._awaiting(str(user_id), sess.id)
             if confirm:
                 yield {"type": "confirm", **confirm}
         yield {"type": "done", "text": tr.final_text}
 
-    async def _settle_second_question(self, user_id: str, session_id: str, final_text: str) -> None:
-        """Count the guard's amount question as asked only if this turn's reply actually said it."""
+    async def _settle_second_question(self, user_id: str, session_id: str, turn_ok: bool) -> str | None:
+        """If the guard held an order for the amount question, the app asks it here, in fixed words, and records
+        it in Genie's history. A failed turn asks nothing. Fails closed: on any error nothing is marked asked."""
         try:
             sess = await self.sessions.get_session(app_name=APP_NAME, user_id=user_id, session_id=session_id)
-            delta = second_question_delivered(dict(sess.state), final_text) if sess else {}
-            if delta:
-                await self.sessions.append_event(sess, Event(author="system", invocation_id=uuid.uuid4().hex,
-                                                             actions=EventActions(state_delta=delta)))
-        except Exception:  # fails closed: the question stays un-asked and the guard asks it again
-            log.warning("settling the amount question failed", exc_info=True)
+            if sess is None:
+                return None
+            delta, question = settle_second_question(dict(sess.state), turn_ok)
+            if not delta:
+                return None
+            content = types.Content(role="model", parts=[types.Part(text=question)]) if question else None
+            await self.sessions.append_event(sess, Event(author=self.agent.name if getattr(self, "agent", None) else
+                                                         "genie", invocation_id=uuid.uuid4().hex, content=content,
+                                                         actions=EventActions(state_delta=delta)))
+            return question
+        except Exception:
+            log.warning("asking the amount question failed", exc_info=True)
+            return None
 
     async def _awaiting(self, user_id: str, session_id: str) -> dict | None:
         """Is a preview waiting for the user's yes after this turn? The web app shows confirm buttons if so."""

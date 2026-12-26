@@ -130,20 +130,31 @@ def _live_preview(state: dict) -> tuple[dict, list[int]] | None:
     return preview, sorted(t for t in state.get("affirm_turns") or [] if p_turn < t <= turn)
 
 
-def _second_question(preview: dict) -> str:
+def _rs(n: Any) -> str:
+    return f"Rs {n:,}" if isinstance(n, int) else "the total"
+
+
+def _amount_flags(preview: dict) -> tuple[str, str]:
+    """The exact question the app asks for an over-budget / high-value order, and the flags it unlocks."""
     total, budget, acks = preview.get("total"), preview.get("budget"), preview.get("requires_ack") or []
     parts, flags = [], []
     if "OVER_BUDGET" in acks:
-        parts.append(f"Rs {total}, above your Rs {budget} budget" if total and budget else "above your budget")
+        parts.append(f"{_rs(total)}, above your {_rs(budget)} budget")
         flags.append("acknowledge_over_budget=true")
     if "HIGH_VALUE" in acks:
-        parts.append(f"a large order of Rs {total}" if total else "a large order")
+        parts.append(f"a large order of {_rs(total)}")
         flags.append("acknowledge_high_value=true")
     if not parts:
-        parts, flags = ["a large order"], ["the matching acknowledge flag"]
-    return (f'The user\'s first yes is in. Now ask ONE short question, nothing else: "That\'s {" and ".join(parts)}. '
-            f'Still go ahead?" When they say yes, call place_order again with the same confirmation_id and '
-            f"{' and '.join(flags)}. Do not call preview_order again.")
+        parts, flags = [f"a large order of {_rs(total)}"], ["the matching acknowledge flag"]
+    return f"That's {' and '.join(parts)}. Still go ahead?", " and ".join(flags)
+
+
+def _second_question(preview: dict) -> str:
+    question, flags = _amount_flags(preview)
+    return (f'The user\'s first yes is in. The app will now ask them, in its own words: "{question}" '
+            "Do not ask it yourself or repeat the amount; reply with one short line such as "
+            f'"One more check before I place it." When the user then says yes, call place_order again with the '
+            f"same confirmation_id and {flags}. Do not call preview_order again.")
 
 
 def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
@@ -171,8 +182,8 @@ def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     needs_second = bool(preview.get("requires_ack")) or args.get("acknowledge_high_value") or args.get(
         "acknowledge_over_budget")
     if needs_second and not _second_was_asked(state, preview, turn):
-        # The guard names the amount question. It counts as asked only once Genie's reply has actually said
-        # it (second_question_delivered, run at the end of the turn), and only the very next yes answers it.
+        # The app itself asks the amount question at the end of this turn (settle_second_question), and only
+        # the user's very next yes answers it.
         state["second_pending"] = {"confirmation_id": preview["confirmation_id"], "turn": turn}
         return _block("this order is over budget or above Rs 2000, so it needs a second, separate yes.",
                       _second_question(preview))
@@ -184,24 +195,19 @@ def _second_was_asked(state: dict, preview: dict, turn: int) -> bool:
     return asked.get("confirmation_id") == preview.get("confirmation_id") and asked.get("turn", -9) + 1 == turn
 
 
-def _says_amount(text: str, total: Any) -> bool:
-    if not isinstance(total, int):
-        return False
-    plain = re.sub(r"(?<=\d),(?=\d)", "", text or "")
-    return re.search(rf"(?<!\d){total}(?!\d)", plain) is not None
-
-
-def second_question_delivered(state: dict, final_text: str) -> dict:
-    """End-of-turn state delta: promote a pending amount question to 'asked' only if Genie's reply said the
-    amount. Anything else (stall, error, a different reply) drops it, so the next yes can't approve it."""
+def settle_second_question(state: dict, turn_ok: bool) -> tuple[dict, str | None]:
+    """End of turn: if the guard held an order for the amount question, the APP asks it (so the user sees the
+    exact amount, whatever the model wrote) and marks it asked. A failed or stalled turn asks nothing and
+    drops the marker, so no later yes can approve an amount the user never saw."""
     pending = state.get("second_pending")
     if not pending:
-        return {}
-    preview = state.get("last_preview") or {}
+        return {}, None
     delta: dict = {"second_pending": None}
-    if pending.get("confirmation_id") == preview.get("confirmation_id") and _says_amount(final_text, preview.get("total")):
-        delta["second_asked"] = {"confirmation_id": pending["confirmation_id"], "turn": pending["turn"]}
-    return delta
+    live = _live_preview(state)
+    if not turn_ok or live is None or live[0].get("confirmation_id") != pending.get("confirmation_id"):
+        return delta, None
+    delta["second_asked"] = {"confirmation_id": pending["confirmation_id"], "turn": pending["turn"]}
+    return delta, _amount_flags(live[0])[0]
 
 
 def awaiting_confirmation(state: dict) -> dict | None:

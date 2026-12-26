@@ -248,20 +248,36 @@ def test_safety_holds_read_as_steps_not_crashes():
     assert _detail("add_to_cart", ask) == {"error_code": "ASK_WHICH_RESTAURANT", "held": True}
 
 
-async def test_amount_question_counts_only_once_genie_has_said_it():
+async def test_backend_appends_the_amount_question_after_a_clean_turn():
     from app.agent.genie import APP_NAME
 
     state = dict(PENDING, turn=2, affirm_turns=[2], second_pending={"confirmation_id": "cnf_1", "turn": 2})
-    said = _ScriptedRunner([ev([text("That's Rs 682, above your Rs 500 budget. Still go ahead?")])])
-    g = _bare_genie(said)
+    g = _bare_genie(_ScriptedRunner([ev([text("One more check before I place it.")])]))
     sess = await g.sessions.create_session(app_name=APP_NAME, user_id="1", session_id="s1", state=state)
     out = [e async for e in g.run_turn(1, "t", sess.id, "yes")]
-    after = (await g.sessions.get_session(app_name=APP_NAME, user_id="1", session_id="s1")).state
-    assert after["second_asked"]["confirmation_id"] == "cnf_1" and not after.get("second_pending")
+    q = "That's Rs 682, above your Rs 500 budget. Still go ahead?"
+    assert any(e["type"] == "token" and q in e["text"] for e in out)
+    assert q in out[-1]["text"]
+    after = await g.sessions.get_session(app_name=APP_NAME, user_id="1", session_id="s1")
+    assert after.state["second_asked"]["confirmation_id"] == "cnf_1" and not after.state.get("second_pending")
+    assert any(q in (p.text or "") for e in after.events if e.content for p in e.content.parts)  # Genie sees it
     assert [e["stage"] for e in out if e["type"] == "confirm"] == ["second"]
 
-    silent = _bare_genie(_ScriptedRunner([ev([text("Sorry, something went wrong.")])]))
-    sess = await silent.sessions.create_session(app_name=APP_NAME, user_id="1", session_id="s2", state=dict(state))
-    [e async for e in silent.run_turn(1, "t", sess.id, "yes")]
-    after = (await silent.sessions.get_session(app_name=APP_NAME, user_id="1", session_id="s2")).state
+
+class _FailingRunner:
+    async def run_async(self, **kw):
+        yield ev([text("That's Rs 682 ")], partial=True)
+        raise RuntimeError("boom")
+
+
+async def test_failed_turn_never_counts_the_amount_question():
+    from app.agent.genie import APP_NAME
+
+    state = dict(PENDING, turn=2, affirm_turns=[2], second_pending={"confirmation_id": "cnf_1", "turn": 2})
+    g = _bare_genie(_FailingRunner())
+    sess = await g.sessions.create_session(app_name=APP_NAME, user_id="1", session_id="s2", state=state)
+    out = [e async for e in g.run_turn(1, "t", sess.id, "yes")]
+    assert any(e["type"] == "error" for e in out)
+    after = (await g.sessions.get_session(app_name=APP_NAME, user_id="1", session_id="s2")).state
     assert not after.get("second_asked") and not after.get("second_pending")
+    assert not [e for e in out if e["type"] == "confirm" and e["stage"] == "second"]
