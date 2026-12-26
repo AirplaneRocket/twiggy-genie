@@ -20,9 +20,9 @@ def test_options_are_real_dishes_the_user_was_shown():
     r = show_options(["D1", "D_FAKE", "D9"], ctx())
     assert r["options"] == [
         {"dish_id": "D1", "name": "Medu Vada", "restaurant": "Sweet Corner 85", "price": 341, "eta_minutes": 28,
-         "rating": None, "spice_level": None},
+         "rating": None, "spice_level": None, "over_budget_by": None},
         {"dish_id": "D9", "name": "Medu Vada (Combo)", "restaurant": "Chaat Hub 1", "price": 286, "eta_minutes": 40,
-         "rating": None, "spice_level": None},
+         "rating": None, "spice_level": None, "over_budget_by": None},
     ]
 
 
@@ -83,3 +83,27 @@ def test_options_carry_what_tells_same_name_dishes_apart():
                     "rating": 4.4, "spice_level": 5, "eta_minutes": 38, "safe_for_you": True}]}})
     o = show_options(["T1"], c)["options"][0]
     assert (o["rating"], o["spice_level"], o["eta_minutes"]) == (4.4, 5, 38)  # the dish's own ETA, not the place's
+
+
+def _ctx_with_budget(cart_total=0, cart_restaurant=None):
+    c = ctx()
+    after_tool(SimpleNamespace(name="get_profile"), {}, c, {"isError": False, "structuredContent": {"budget": 300}})
+    if cart_restaurant:
+        after_tool(SimpleNamespace(name="view_cart"), {}, c, {"isError": False, "structuredContent": {
+            "restaurant_id": cart_restaurant, "items": [{"dish_id": "X1", "qty": 1}], "total": cart_total}})
+    return c
+
+
+def test_options_that_fit_the_budget_come_first_and_say_so():
+    r = show_options(["D2", "D1", "D3"], _ctx_with_budget())  # Rs 409, 341, 124 against a Rs 300 budget
+    assert [(o["dish_id"], o["over_budget_by"]) for o in r["options"]] == [("D3", 0), ("D2", 109), ("D1", 41)]
+
+
+def test_budget_counts_what_is_already_in_the_cart_at_that_restaurant():
+    r = show_options(["D3", "D4"], _ctx_with_budget(cart_total=250, cart_restaurant="R31"))
+    by = {o["dish_id"]: o["over_budget_by"] for o in r["options"]}
+    assert by == {"D3": 74, "D4": 0}  # D3 joins the Rs 250 cart; D4 is another restaurant, a fresh cart
+
+
+def test_no_budget_known_means_no_budget_note():
+    assert show_options(["D3"], ctx())["options"][0]["over_budget_by"] is None

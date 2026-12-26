@@ -292,6 +292,9 @@ function OptionList({ options, onPick }: { options: DishOption[]; onPick: (text:
                 <span>{b.detail}</span>
                 {b.facts && <span className="shrink-0">{b.facts}</span>}
               </span>
+              {b.budget && (
+                <span className={`block text-sm ${o.over_budget_by ? "text-chilli" : "text-leaf"}`}>{b.budget}</span>
+              )}
             </button>
           </li>
         );

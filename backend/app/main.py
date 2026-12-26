@@ -1,7 +1,10 @@
 import asyncio
 import contextlib
+import logging
+import time
 from collections.abc import AsyncIterator
 
+from sqlalchemy.exc import OperationalError
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -17,6 +20,8 @@ from app.core.simulator import run_ticker
 from app.db import SessionLocal, engine
 from app.mcp_server import BearerAuthMiddleware, build_mcp, mcp_asgi
 
+log = logging.getLogger(__name__)
+
 
 def init_db() -> None:
     from app.models import Base
@@ -27,11 +32,25 @@ def init_db() -> None:
         seed(s)
 
 
+def init_db_with_retry(work=None, attempts: int = 4, sleep=time.sleep):
+    """Creating tables and seeding are idempotent, so a connection dropped during startup (Supabase's pooler
+    or a network blip) is retried with backoff instead of crashing the server."""
+    work = work or init_db
+    for attempt in range(1, attempts + 1):
+        try:
+            return work()
+        except OperationalError:
+            if attempt == attempts:
+                raise
+            log.warning("database unavailable during startup (attempt %s/%s); retrying", attempt, attempts)
+            sleep(2.0 * attempt)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     if settings.INIT_DB:
-        init_db()
+        await asyncio.to_thread(init_db_with_retry)
     ticker = asyncio.create_task(run_ticker(SessionLocal)) if settings.RUN_BACKGROUND else None
     mcp = build_mcp()
     mcp_asgi.inner = BearerAuthMiddleware(mcp.streamable_http_app())

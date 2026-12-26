@@ -595,3 +595,23 @@ def test_replacing_the_cart_always_needs_the_users_ok():
         shown(c)
         r = replace(c, "D2", "add idli sambar")
         assert r and r["error_code"] == "ASK_REPLACE_CART", cart
+
+
+# ---------- reordering a past order ----------
+
+PAST_ORDER = {"isError": False, "structuredContent": {"result": [{"id": 97, "status": "CANCELLED", "restaurant_id": "R67",
+              "items": [{"dish_id": "S2", "name": "Schezwan Fried Rice (Large)", "qty": 1, "unit_price": 409}]}]}}
+
+
+def test_reordering_a_past_dish_needs_no_size_question():
+    c = ctx()
+    menu(c)
+    after_tool(tool("list_orders"), {}, c, PAST_ORDER)
+    assert add(c, "S2", "can you add the previous items again?") is None
+    assert add(c, "S1", "can you add the previous items again?")["error_code"] == "ASK_WHICH_SIZE"  # not in that order
+
+
+def test_past_order_dish_counts_as_known():
+    c = ctx(turn=1)
+    after_tool(tool("list_orders"), {}, c, PAST_ORDER)
+    assert add(c, "S2", "same as last time") is None

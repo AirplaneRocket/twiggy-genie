@@ -30,3 +30,10 @@ test("rating and spice are shown, so two dishes with one name can be told apart"
   const none = optionButton({ dish_id: "T3", name: "Idli", restaurant: "X", price: 99, eta_minutes: null });
   assert.equal(none.facts, "");
 });
+
+test("each option says whether it fits the budget", () => {
+  const base = { dish_id: "A", name: "Idli", restaurant: "X", price: 99, eta_minutes: null };
+  assert.equal(optionButton({ ...base, over_budget_by: 0 }).budget, "Fits your budget");
+  assert.equal(optionButton({ ...base, over_budget_by: 1129 }).budget, "₹1,129 over budget");
+  assert.equal(optionButton(base).budget, "");
+});

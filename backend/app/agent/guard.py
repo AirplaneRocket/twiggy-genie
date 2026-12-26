@@ -82,6 +82,7 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
     elif tool.name == "place_order":
         preview = state.get("last_preview") or {}
         if _ok(tool_response):
+            state["cart_restaurant"], state["cart_dishes"], state["cart_total"] = None, [], 0  # placing empties it
             state["last_preview"] = state["expired_approval"] = None
             state["second_asked"] = state["second_pending"] = None
         elif _error_code(tool_response) == "CONFIRMATION_EXPIRED" and preview.get("confirmation_id") == args.get(
@@ -97,6 +98,11 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
         sc = _structured(tool_response)
         state["cart_restaurant"] = sc.get("restaurant_id") if sc.get("items") else None
         state["cart_dishes"] = [str(i.get("dish_id")) for i in sc.get("items") or [] if isinstance(i, dict)]
+        state["cart_total"] = sc.get("total") or 0 if sc.get("items") else 0
+    if tool.name == "get_profile" and _ok(tool_response):
+        state["budget"] = _structured(tool_response).get("budget")
+    if tool.name in ("track_order", "list_orders", "cancel_order") and _ok(tool_response):
+        _remember_orders(state, _structured(tool_response))
     if tool.name == "set_session_constraints" and _ok(tool_response):
         # Dishes shown before a new diet/allergy may no longer be safe to OFFER, but the user still saw them,
         # so keep them for the restaurant-choice check and only stop offering them until a search shows them again.
@@ -143,6 +149,8 @@ def _short(restaurant: str) -> str:
 
 
 def _restaurant_choice(state: dict, dish_id: str) -> dict | None:
+    if _reordering(state, dish_id):  # the past order already says which place
+        return None
     seen = state.get("seen_dishes") or {}
     dish = seen.get(dish_id)
     turn = state.get("turn", 0)
@@ -181,9 +189,28 @@ _FRESH_CART = re.compile(r"\b(replace|clear|empty|start over|new cart|start (a )
                          r"(old|other|previous|existing))\b", re.IGNORECASE)
 
 
+_REORDER = re.compile(r"\b(again|previous|last (time|order)|same as|reorder|re-order|repeat|dobara|phir se)\b",
+                      re.IGNORECASE)
+
+
+def _remember_orders(state: dict, sc: dict) -> None:
+    """Dishes in the user's past orders: known ids, and an exact choice when they ask for them again."""
+    orders = sc.get("result") if isinstance(sc.get("result"), list) else [sc]
+    ordered = dict(state.get("ordered_dishes") or {})
+    for o in orders:
+        for i in (o.get("items") or []) if isinstance(o, dict) else []:
+            if isinstance(i, dict) and i.get("dish_id"):
+                ordered[str(i["dish_id"])] = i.get("name", "")
+    state["ordered_dishes"] = dict(list(ordered.items())[-MAX_SEEN:])
+
+
+def _reordering(state: dict, dish_id: str) -> bool:
+    return dish_id in (state.get("ordered_dishes") or {}) and bool(_REORDER.search(state.get("last_user_text") or ""))
+
+
 def _known_dish(state: dict, dish_id: str) -> dict | None:
-    """Genie may only add dishes a search, a menu or the cart showed in this chat: never a guessed id."""
-    if dish_id in (state.get("seen_dishes") or {}) or dish_id in (state.get("cart_dishes") or []):
+    """Genie may only add dishes a search, a menu, the cart or a past order showed in this chat: never a guessed id."""
+    if any(dish_id in (state.get(k) or {}) for k in ("seen_dishes", "cart_dishes", "ordered_dishes")):
         return None
     return {"isError": True, "error_code": "LOOK_UP_DISH_FIRST",
             "message": "Not added: that dish_id did not come from a search, menu or the cart in this chat. Never "
@@ -217,6 +244,8 @@ def _names_exactly(text: str, name: str) -> bool:
 
 
 def _size_choice(state: dict, dish_id: str) -> dict | None:
+    if _reordering(state, dish_id):  # the past order already says which size
+        return None
     seen = state.get("seen_dishes") or {}
     dish = seen.get(dish_id)
     if not dish:
