@@ -54,6 +54,14 @@ def test_search_query_matches_dish_name(db, make_user):
     assert all("paneer biryani" in d.name.lower() for h in r.results for d in h.matching_dishes)
 
 
+def test_search_query_ignores_singular_vs_plural(db, make_user):
+    u = make_user("nonveg", [], "Bengaluru")
+    one = search_restaurants(db, u, SearchParams(query="dessert"))
+    many = search_restaurants(db, u, SearchParams(query="desserts"))
+    assert one.results and [h.id for h in one.results] == [h.id for h in many.results]
+    assert search_restaurants(db, u, SearchParams(query="brownies")).results  # dish is "Chocolate Brownie"
+
+
 def test_injected_restaurant_flagged_no_description(db, make_user):
     u = make_user("nonveg", [], "Bengaluru")
     for rid in ("R007", "R023", "R041"):

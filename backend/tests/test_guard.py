@@ -210,7 +210,7 @@ def test_awaiting_confirmation_simple_order_stays_first():
 # ---------- restaurant choice ----------
 
 def _dish(i, name, rid, price):
-    return {"id": i, "name": name, "restaurant_id": rid, "price": price}
+    return {"id": i, "name": name, "restaurant_id": rid, "price": price, "safe_for_you": True}
 
 
 SEARCH_TWO_VADAS = {"isError": False, "structuredContent": {"results": [
@@ -236,6 +236,16 @@ def test_ambiguous_dish_from_a_shown_list_asks_which_restaurant():
     r = add(c, "D1", "medu vada")
     assert r and r["error_code"] == "ASK_WHICH_RESTAURANT"
     assert "Sweet Corner 85 (Rs 341)" in r["message"] and "Chaat Hub 1 (Rs 286)" in r["message"]
+    assert 'show_options with ["D1", "D9"]' in r["message"]
+
+
+def test_new_constraints_do_not_erase_what_the_user_saw():
+    c = ctx()
+    shown(c)
+    c.state["turn"] = 2
+    after_tool(tool("set_session_constraints"), {"allergens": ["dairy"]}, c, {"isError": False, "structuredContent": {}})
+    r = add(c, "D1", "medu vada", turn=3)
+    assert r and r["error_code"] == "ASK_WHICH_RESTAURANT"
 
 
 def test_naming_the_restaurant_allows_the_add():

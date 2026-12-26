@@ -53,7 +53,9 @@ def after_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> 
         sc = _structured(tool_response)
         state["cart_restaurant"] = sc.get("restaurant_id") if sc.get("items") else None
     if tool.name == "set_session_constraints" and _ok(tool_response):
-        state["seen_dishes"] = {}  # dishes shown before a new diet/allergy may no longer be safe to offer
+        # Dishes shown before a new diet/allergy may no longer be safe to OFFER, but the user still saw them,
+        # so keep them for the restaurant-choice check and only stop offering them until a search shows them again.
+        state["seen_dishes"] = {i: {**d, "safe": False} for i, d in (state.get("seen_dishes") or {}).items()}
     if tool.name in ("search_restaurants", "get_menu") and _ok(tool_response):
         _remember_shown(state, _structured(tool_response))
     return None
@@ -68,9 +70,15 @@ def _remember_shown(state: dict, sc: dict) -> None:
         groups.append((sc["restaurant"].get("name"), sc["restaurant"].get("eta_minutes"), sc.get("dishes") or []))
     for rname, eta, dishes in groups:
         for d in dishes:
-            if d.get("id") and d["id"] not in seen:
+            if not d.get("id"):
+                continue
+            safe = d.get("safe_for_you") is True  # fail closed: only dishes the server marked safe can be offered
+            if d["id"] in seen:  # keep the first-seen turn; refresh what can change
+                seen[d["id"]] = {**seen[d["id"]], "safe": safe, "price": d.get("price"), "eta": eta}
+            else:
                 seen[d["id"]] = {"name": d.get("name", ""), "restaurant_id": d.get("restaurant_id"),
-                                 "restaurant": rname or "", "price": d.get("price"), "eta": eta, "turn": turn}
+                                 "restaurant": rname or "", "price": d.get("price"), "eta": eta, "turn": turn,
+                                 "safe": safe}
     if len(seen) > MAX_SEEN:  # keep the newest
         seen = dict(sorted(seen.items(), key=lambda kv: kv[1]["turn"])[-MAX_SEEN:])
     state["seen_dishes"] = seen
@@ -109,11 +117,13 @@ def _restaurant_choice(state: dict, dish_id: str) -> dict | None:
         if len(named) == 1 and named[0]["restaurant_id"] == dish["restaurant_id"]:
             return None
     options = " or ".join(f"{d['restaurant']} (Rs {d['price']})" for d in places.values())
+    ids = ", ".join(f'"{i}"' for i, d in seen.items() if d["restaurant_id"] in places and places[d["restaurant_id"]] is d)
     return {
         "isError": True,
         "error_code": "ASK_WHICH_RESTAURANT",
         "message": f"Not added: the user has seen {dish['name']} at more than one restaurant and didn't say which. "
-                   f'Ask ONE short question, nothing else: "From {options}?" Add it after they choose.',
+                   f"Call show_options with [{ids}] so they can tap one, then "
+                   f'ask ONE short question, nothing else: "From {options}?" Add it after they choose.',
     }
 
 

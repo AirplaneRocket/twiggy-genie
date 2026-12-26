@@ -47,7 +47,17 @@ def dish_out(d: DishRec, c: Constraints, km: float) -> DishOut:
 def _tokens(query: str | None) -> list[re.Pattern]:
     if not query:
         return []
-    return [re.compile(rf"\b{re.escape(t)}\b", re.IGNORECASE) for t in re.findall(r"\w+", query)]
+    return [re.compile(rf"\b{re.escape(_singular(t))}(?:s|es)?\b", re.IGNORECASE) for t in re.findall(r"\w+", query)]
+
+
+def _singular(word: str) -> str:
+    """'desserts' and 'dessert' should find the same dishes ('Desserts' cuisine, 'Chocolate Brownie')."""
+    w = word.lower()
+    if len(w) > 3 and w.endswith("es") and w[-3] in "sxz":
+        return w[:-2]
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
 
 
 def search_restaurants(db: Session, user: User, p: SearchParams) -> SearchResult:
