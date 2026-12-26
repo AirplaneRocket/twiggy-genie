@@ -17,10 +17,16 @@ from app.models import User
 router = APIRouter(prefix="/api", tags=["auth"])
 
 
-def client_ip(request, hops: int | None = None) -> str:
-    """The X-Forwarded-For entry our own proxies appended: `hops` from the right (clients can't forge it)."""
-    if hops is None:
-        hops = get_settings().TRUSTED_PROXY_HOPS
+def client_ip(request, hops: int | None = None, header: str | None = None) -> str:
+    """The caller's IP for rate limiting, from a source clients can't forge.
+
+    CLIENT_IP_HEADER names a header the edge overwrites (Render: Cloudflare's cf-connecting-ip); without it,
+    the X-Forwarded-For entry our own proxies appended, `hops` from the right."""
+    settings = get_settings()
+    hops = settings.TRUSTED_PROXY_HOPS if hops is None else hops
+    header = settings.CLIENT_IP_HEADER if header is None else header
+    if header and (edge := request.headers.get(header, "").strip()):
+        return edge
     xff = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
     if xff:
         return xff[-min(max(hops, 1), len(xff))]

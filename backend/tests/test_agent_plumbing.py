@@ -112,6 +112,12 @@ def test_client_ip_skips_trusted_proxy_hops():
 
     req = N(headers={"x-forwarded-for": "6.6.6.6, 1.2.3.4, 172.16.0.9"}, client=N(host="10.0.0.1"))
     assert client_ip(req, hops=2) == "1.2.3.4"
+    # A header the edge overwrites (Cloudflare's, on Render) wins over X-Forwarded-For.
+    edge = N(headers={"x-forwarded-for": "6.6.6.6, 1.2.3.4, 172.16.0.9", "cf-connecting-ip": "1.2.3.4"},
+             client=None)
+    assert client_ip(edge, hops=1, header="cf-connecting-ip") == "1.2.3.4"
+    assert client_ip(N(headers={"x-forwarded-for": "1.2.3.4"}, client=None), hops=1,
+                     header="cf-connecting-ip") == "1.2.3.4"
     # Fewer entries than hops: fall back to the leftmost one instead of crashing.
     assert client_ip(N(headers={"x-forwarded-for": "1.2.3.4"}, client=None), hops=2) == "1.2.3.4"
 

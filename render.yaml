@@ -24,7 +24,11 @@ services:
         value: "true"
       - key: SIM_SCALE
         value: "1.0"
-      - key: TRUSTED_PROXY_HOPS  # how many of Render's proxies append to X-Forwarded-For (confirm after the first deploy)
-        value: "1"
+      # Rate limits key on the caller's IP. Render forwards any X-Forwarded-For a client sends and appends
+      # <client>, <cloudflare>, <render> after it, so use the header Cloudflare overwrites instead.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      - key: TRUSTED_PROXY_HOPS  # fallback if that header is ever missing: the <client> entry
+        value: "3"
       - key: CORS_ORIGINS      # the Vercel web app's URL; updated once it is deployed
         value: http://localhost:3000

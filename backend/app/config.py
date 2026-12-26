@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     INIT_DB: bool = True  # create tables + seed on startup
     RUN_BACKGROUND: bool = True  # order-status ticker
     TRUSTED_PROXY_HOPS: int = 1  # proxies in front of us that append to X-Forwarded-For
+    CLIENT_IP_HEADER: str = ""  # header the edge overwrites with the caller's IP (Render: cf-connecting-ip)
 
     @field_validator("DATABASE_URL")
     @classmethod
