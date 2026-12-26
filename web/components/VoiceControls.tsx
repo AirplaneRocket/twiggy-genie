@@ -9,10 +9,12 @@ type MicState = "idle" | "recording" | "working";
 /** Tap to record, tap again to stop. The transcript goes into the message box; the user still presses Send. */
 export function MicButton({
   disabled,
+  onStart,
   onText,
   onError,
 }: {
   disabled: boolean;
+  onStart: () => void;
   onText: (text: string) => void;
   onError: (message: string | null) => void;
 }) {
@@ -31,6 +33,7 @@ export function MicButton({
   }, []);
 
   async function start() {
+    onStart(); // stop Genie talking so the mic hears only you
     onError(null);
     const type = typeof MediaRecorder === "undefined" ? null : pickMimeType((t) => MediaRecorder.isTypeSupported(t));
     if (!navigator.mediaDevices?.getUserMedia || !type) {
@@ -121,12 +124,23 @@ function subscribeSpeak(onChange: () => void) {
 }
 const noSubscribe = () => () => {};
 
+/** Utterances being spoken, kept referenced so the browser doesn't drop them mid-sentence. */
+let speaking: SpeechSynthesisUtterance[] = [];
+
+/** Split into sentence-sized pieces (Chrome cuts off single utterances longer than about 15 seconds). */
+function sentences(text: string): string[] {
+  const parts = text.split(/(?<=[.!?])\s+/).filter(Boolean); // "4.7 stars" stays whole
+  return parts.length ? parts : [text];
+}
+
 /** Read Genie's replies aloud with the browser's voice. Off by default; the choice is remembered. */
 export function useSpeaker() {
   const on = useSyncExternalStore(subscribeSpeak, () => window.localStorage.getItem(SPEAK_KEY) === "1", () => false);
   const supported = useSyncExternalStore(noSubscribe, () => "speechSynthesis" in window, () => false);
   const cancel = useCallback(() => {
-    if (supported) window.speechSynthesis.cancel();
+    if (!supported) return;
+    speaking = [];
+    window.speechSynthesis.cancel();
   }, [supported]);
   const toggle = useCallback(() => {
     window.localStorage.setItem(SPEAK_KEY, on ? "0" : "1");
@@ -137,13 +151,22 @@ export function useSpeaker() {
     (markdown: string) => {
       const text = speakableText(markdown);
       if (!on || !supported || !text) return;
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      const voices = window.speechSynthesis.getVoices();
-      const indian = voices.find((v) => v.lang === "en-IN") ?? voices.find((v) => v.lang.startsWith("en"));
-      if (indian) u.voice = indian;
-      u.lang = indian?.lang ?? "en-IN";
-      window.speechSynthesis.speak(u);
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      // Chrome workarounds: a speak() right after cancel() can be dropped, the engine can be left paused after an
+      // interruption, long utterances stop after about 15 s, and an utterance that gets garbage-collected goes quiet.
+      window.setTimeout(() => {
+        const voices = synth.getVoices();
+        const voice = voices.find((v) => v.lang === "en-IN") ?? voices.find((v) => v.lang.startsWith("en"));
+        speaking = sentences(text).map((part) => {
+          const u = new SpeechSynthesisUtterance(part);
+          if (voice) u.voice = voice;
+          u.lang = voice?.lang ?? "en-IN";
+          return u;
+        });
+        synth.resume();
+        speaking.forEach((u) => synth.speak(u));
+      }, 80);
     },
     [on, supported],
   );

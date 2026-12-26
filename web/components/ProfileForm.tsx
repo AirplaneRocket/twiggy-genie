@@ -1,12 +1,15 @@
 "use client";
 
+import { useState } from "react";
 import { ALLERGEN_LABEL, ALLERGENS, CITIES, DIETS, Profile } from "@/lib/api";
+import { budgetShown } from "@/lib/budget";
 
 export const emptyProfile: Profile = { diet: "veg", allergens: [], city: "Bengaluru", budget: 500, address_line: "" };
 
 const field = "w-full rounded-lg border border-steel-deep bg-paper px-3 py-2 focus:border-ink focus:outline-none";
 
 export function ProfileForm({ value, onChange }: { value: Profile; onChange: (p: Profile) => void }) {
+  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const set = <K extends keyof Profile>(k: K, v: Profile[K]) => onChange({ ...value, [k]: v });
   const toggle = (a: string) =>
     set("allergens", value.allergens.includes(a) ? value.allergens.filter((x) => x !== a) : [...value.allergens, a]);
@@ -34,8 +37,11 @@ export function ProfileForm({ value, onChange }: { value: Profile; onChange: (p:
             min={0}
             step={50}
             className={field}
-            value={value.budget}
-            onChange={(e) => set("budget", Number(e.target.value))}
+            value={budgetShown(budgetDraft, value.budget)}
+            onChange={(e) => {
+              setBudgetDraft(e.target.value);
+              set("budget", Number(e.target.value || 0));
+            }}
           />
         </div>
       </div>

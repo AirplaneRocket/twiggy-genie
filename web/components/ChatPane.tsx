@@ -7,6 +7,7 @@ import { Markdown } from "@/lib/markdown";
 import { Confirm, confirmButtons } from "@/lib/confirm";
 import { examplesFor } from "@/lib/examples";
 import { DishOption, optionButton } from "@/lib/options";
+import { speakableOptions } from "@/lib/voice";
 import { ToolCallRow, ToolSeg } from "./ToolCallRow";
 import { MicButton, useSpeaker } from "./VoiceControls";
 
@@ -98,6 +99,13 @@ export function ChatPane({
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [msgs]);
+  // Grow the message box with its text (up to max-h-40, then it scrolls), so a spoken message is fully visible.
+  useEffect(() => {
+    const box = inputRef.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${box.scrollHeight}px`;
+  }, [input]);
 
   async function send(text: string) {
     const message = text.trim();
@@ -107,6 +115,7 @@ export function ChatPane({
     speaker.cancel();
     setBusy(true);
     let reply = "";
+    let offered: DishOption[] = [];
     setMsgs((m) => [...m, { role: "user", segs: [{ kind: "text", text: message }] }, { role: "genie", segs: [], pending: true }]);
     const update = (fn: (m: Msg) => Msg) =>
       setMsgs((all) => {
@@ -123,6 +132,7 @@ export function ChatPane({
         } else if (e.event === "cart" && d.cart) onCart(d.cart as Cart);
         else if (e.event === "order_placed" && typeof d.order_id === "number") onOrder(d.order_id);
         else if (e.event === "token") reply += String(d.text ?? "");
+        else if (e.event === "options") offered = (d.options as DishOption[]) ?? [];
         update((m) => applyEvent(m, e));
       });
     } catch (err) {
@@ -130,7 +140,7 @@ export function ChatPane({
     } finally {
       update((m) => ({ ...m, pending: false }));
       setBusy(false);
-      speaker.speak(reply);
+      speaker.speak(`${reply} ${speakableOptions(offered)}`);
       inputRef.current?.focus();
     }
   }
@@ -242,6 +252,7 @@ export function ChatPane({
           />
           <MicButton
             disabled={busy}
+            onStart={speaker.cancel}
             onError={setVoiceError}
             onText={(text) => {
               setInput((cur) => (cur.trim() ? `${cur.trim()} ${text}` : text));

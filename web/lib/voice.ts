@@ -20,3 +20,12 @@ export function speakableText(markdown: string): string {
 }
 
 export const MAX_RECORDING_SECONDS = 60;
+
+type SpokenOption = { name: string; price: number; restaurant: string };
+
+/** The option buttons as one sentence each, so a listener knows what they can pick. */
+export function speakableOptions(options: SpokenOption[]): string {
+  return options
+    .map((o, i) => `Option ${i + 1}: ${o.name}, rupees ${o.price.toLocaleString("en-IN")}, from ${o.restaurant}.`)
+    .join(" ");
+}
