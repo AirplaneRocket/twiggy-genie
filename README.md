@@ -90,6 +90,17 @@ Errors come back as `{error_code, message, details}` with `isError: true`, never
 
 ## Genie (the web app)
 
+### Test login
+
+Sign in at https://twiggy-genie-nine-steel.vercel.app with:
+
+| Email | Password | Profile |
+|---|---|---|
+| `demo@twiggy-genie.app` | `genie-demo-2026` | Vegetarian, peanut allergy, Bengaluru, budget ₹500 |
+
+Or create your own account in a few seconds. For the MCP server, use a test token (above) instead.
+
+
 Sign up with your diet, allergies, budget and address, then say what you want: "something spicy and veg
 under ₹300 in 30 minutes", "paneer for two", "mujhe kuch meetha chahiye, 200 ke andar".
 
@@ -176,6 +187,37 @@ wrote a test that reproduces a dropped pooled connection, turned on `pool_pre_pi
 is checked before use, and later added one automatic retry for tools that are safe to repeat and a retry with backoff
 at startup. The rerun passed, and the change costs about a millisecond per query.
 
+## Feature status
+
+| Requirement | Status | Notes |
+|---|---|---|
+| M1 Auth and profile | Done | Sign up and log in; profile with address, diet (veg, eggetarian, Jain, non-veg), allergens and budget; every cart and order belongs to one user. |
+| M2 Commerce API | Done | Search filters (cuisine, veg, price, rating, ETA = prep + distance-based travel), menus, carts, lifecycle PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED, cancel, closed-restaurant rules. |
+| M3 MCP server | Done | 8 required tools + 4 extras, typed input and output schemas, per-user bearer auth, confirmation id enforced on `place_order`. Tested with MCP Inspector. |
+| M4 Genie agent | Done | Natural-language ordering on the same MCP tools; multi-turn edits ("make it two", swaps, reorders), clarifying questions, option buttons, confirmation before ordering. |
+| M5 Guardrails in code | Done | Allergen, diet, ₹2,000 and over-budget acknowledgements, injected restaurant text, fixed address: enforced in the server and in Genie's tool hooks, not only the prompt. |
+| M6 Evals | Done | `evals/run.py` (40 intents) and `evals/mcp_contract.py` (25 model-free checks). |
+| G1 Streaming + tool trace | Done | Replies stream; each tool call is a readable row with its result. |
+| G2 Preference memory | Partial | "Same as last time" / "order the previous items again" reorders from past orders. Genie doesn't yet offer "your usual" on its own. |
+| G3 Live order tracking | Partial | Status is pushed over SSE to the order panel beside the chat as it changes; Genie quotes the arrival time in the chat. Status changes aren't posted as chat messages. |
+| Bonus: voice | Done | Mic button (Gemini transcription, English/Hindi/Hinglish) and replies read aloud. Speak-then-send, not a real-time conversation. |
+| Bonus: Hinglish | Done | Genie replies in the user's mix; "haan", "kar do" etc. count as yes; search understands "kuch meetha". |
+| Bonus: group orders, weather suggestions | Not built | |
+
+## How AI was used to build this
+
+- **Claude Code** (Anthropic) was the coding assistant throughout: it wrote most of the code and tests
+  from a design and plan we agreed first ([docs/superpowers](docs/superpowers)), ran the tests, the evals
+  and browser checks, and helped deploy. I made the product and architecture decisions (stack, hosting,
+  option buttons, size choice, budget as a soft limit, voice approach) and tested the live app by hand;
+  bugs I found there (triple confirmations, wrong delivery times, sizes not asked) were fixed with a
+  failing test first.
+- **Automated security reviews** ran on each commit and found real issues that were fixed: unsafe dishes
+  offered as options, a rate limit that could be bypassed behind Render's proxy, a database connection
+  held during audio uploads.
+- **Gemini** runs inside the product: Genie's model (`gemini-3.1-flash-lite`, free tier) and voice
+  transcription. The MCP server itself uses no model.
+
 ## Run it locally
 
 Needs Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 20+, and a Postgres database (Supabase's
@@ -207,7 +249,3 @@ cd web && npm run test:e2e      # Playwright smoke test (needs both servers runn
 - **Keep-alive:** [a GitHub Action](.github/workflows/keepalive.yml) and an UptimeRobot monitor both ping
   `/healthz` every 5 minutes.
 
-## Not built
-
-Real-time voice conversation (voice here is speak-then-send), preference memory ("your usual"), group orders, and weather-based suggestions. The design has
-room for them; the graded parts came first.
