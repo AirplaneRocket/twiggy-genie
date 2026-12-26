@@ -1,4 +1,7 @@
+import asyncio
+
 import pytest
+from fastapi import HTTPException
 
 from app.agent import voice
 
@@ -83,3 +86,33 @@ def test_base_mime():
     assert voice.base_mime("AUDIO/MP4") == "audio/mp4"
     assert voice.base_mime("text/plain") is None
     assert voice.base_mime("") is None
+
+
+def test_transcribe_rate_limit_checked_before_reading_upload(client, token_for, heard, monkeypatch):
+    from app.agent import ratelimit
+
+    tok = token_for()
+    monkeypatch.setattr(ratelimit.chat_user_limiter, "limit", 0)
+    assert post(client, tok, body=b"x" * (voice.MAX_BYTES + 1)).status_code == 429
+
+
+async def _trickle(*chunks, pause=0.0):
+    for c in chunks:
+        await asyncio.sleep(pause)
+        yield c
+
+
+def test_read_clip_joins_chunks():
+    assert asyncio.run(voice.read_clip(_trickle(b"ab", b"cd"), max_bytes=10, seconds=1)) == b"abcd"
+
+
+def test_read_clip_rejects_too_large():
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(voice.read_clip(_trickle(b"abc", b"def"), max_bytes=5, seconds=1))
+    assert e.value.status_code == 413
+
+
+def test_read_clip_times_out_on_slow_upload():
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(voice.read_clip(_trickle(b"a", b"b", pause=0.2), max_bytes=10, seconds=0.1))
+    assert e.value.status_code == 408

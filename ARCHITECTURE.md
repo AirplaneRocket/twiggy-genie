@@ -162,6 +162,18 @@ summary for the trace rows), `options` (buttons), `cart` and `cart_changed` (for
 (the place order button), `order_placed` (starts tracking), `error` and `done`. The browser reads them with `fetch`, so the token travels in a header,
 never in a URL.
 
+## Voice
+
+The mic button records a clip in the browser (`MediaRecorder`: webm/opus, or mp4 on Safari) and posts the raw
+audio to `/agent/transcribe`. The backend sends it to the same Gemini text model with a prompt for a word-for-word
+transcript (Hinglish in Latin script) and returns the text, which goes into the message box. The user presses
+Send, so a misheard word never reaches Genie unseen, and every guard above applies unchanged. A real-time voice
+session (Gemini Live) was considered and left out: Genie's guards are built on text turns.
+
+The endpoint checks the token in a short database session that is closed before the upload is read, applies the
+chat rate limits first, caps clips at 2 MB and 20 seconds of upload time, and gives Gemini 30 seconds. Audio is
+not stored. Spoken replies use the browser's `speechSynthesis`, behind a toggle that is off by default.
+
 ## Reliability and limits
 
 - The database engine checks each connection before use (`pool_pre_ping`). MCP tools that are safe to

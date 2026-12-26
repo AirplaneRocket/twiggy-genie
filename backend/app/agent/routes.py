@@ -9,6 +9,7 @@ from app.agent import voice
 from app.agent.genie import get_genie, sse
 from app.agent.ratelimit import chat_global_limiter, chat_user_limiter
 from app.auth.deps import bearer_token, current_user
+from app.auth.service import resolve_token
 from app.core import cart as cart_svc
 from app.db import load_user, sessions
 from app.models import User
@@ -45,26 +46,34 @@ async def chat(body: ChatIn, request: Request, user: User = Depends(current_user
     return EventSourceResponse(stream())
 
 
+def _signed_in_user_id(token: str) -> int | None:
+    """Resolve the token in a short session that is closed again before the upload is read."""
+    with sessions.factory() as db:
+        user = resolve_token(db, token)
+        return user.id if user else None
+
+
 @router.post("/transcribe")
-async def transcribe(request: Request, user: User = Depends(current_user)):
-    """Body: one recorded audio clip (Content-Type audio/webm, audio/mp4, ...). Returns {"text": transcript}."""
+async def transcribe(request: Request):
+    """Body: one recorded audio clip (Content-Type audio/webm, audio/mp4, ...). Returns {"text": transcript}.
+
+    No database connection is held while the clip uploads or while Gemini transcribes it."""
+    user_id = await anyio.to_thread.run_sync(_signed_in_user_id, bearer_token(request) or "")
+    if user_id is None:
+        raise HTTPException(401, "Missing or invalid bearer token", headers={"WWW-Authenticate": "Bearer"})
+    if not chat_user_limiter.allow(str(user_id)) or not chat_global_limiter.allow("all"):
+        raise HTTPException(429, "Too many messages; please wait a minute.")
     mime = voice.base_mime(request.headers.get("content-type", ""))
     if mime is None:
         raise HTTPException(415, "Send the recording as audio (webm, ogg, mp4, mpeg or wav).")
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > voice.MAX_BYTES:
         raise HTTPException(413, "That recording is too long. Keep it under a minute.")
-    audio = bytearray()
-    async for chunk in request.stream():
-        audio += chunk
-        if len(audio) > voice.MAX_BYTES:
-            raise HTTPException(413, "That recording is too long. Keep it under a minute.")
+    audio = await voice.read_clip(request.stream())
     if not audio:
         raise HTTPException(422, "The recording was empty.")
-    if not chat_user_limiter.allow(str(user.id)) or not chat_global_limiter.allow("all"):
-        raise HTTPException(429, "Too many messages; please wait a minute.")
     try:
-        text = await voice.transcribe(bytes(audio), mime)
+        text = await voice.transcribe(audio, mime)
     except Exception:
         log.warning("transcription failed", exc_info=True)
         raise HTTPException(502, "Couldn't turn that into text. Please try again or type it.") from None

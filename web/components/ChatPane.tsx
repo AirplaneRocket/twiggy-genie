@@ -8,6 +8,7 @@ import { Confirm, confirmButtons } from "@/lib/confirm";
 import { examplesFor } from "@/lib/examples";
 import { DishOption, optionButton } from "@/lib/options";
 import { ToolCallRow, ToolSeg } from "./ToolCallRow";
+import { MicButton, useSpeaker } from "./VoiceControls";
 
 type TextSeg = { kind: "text"; text: string };
 type Seg = TextSeg | ToolSeg;
@@ -78,6 +79,8 @@ export function ChatPane({
   const sessionRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const speaker = useSpeaker();
 
   // Genie's session lives on the server; keep this tab's transcript alongside it so a refresh shows the same chat.
   useEffect(() => {
@@ -100,7 +103,10 @@ export function ChatPane({
     const message = text.trim();
     if (!message || busy) return;
     setInput("");
+    setVoiceError(null);
+    speaker.cancel();
     setBusy(true);
+    let reply = "";
     setMsgs((m) => [...m, { role: "user", segs: [{ kind: "text", text: message }] }, { role: "genie", segs: [], pending: true }]);
     const update = (fn: (m: Msg) => Msg) =>
       setMsgs((all) => {
@@ -116,6 +122,7 @@ export function ChatPane({
           window.sessionStorage.setItem(SESSION_KEY, d.session_id);
         } else if (e.event === "cart" && d.cart) onCart(d.cart as Cart);
         else if (e.event === "order_placed" && typeof d.order_id === "number") onOrder(d.order_id);
+        else if (e.event === "token") reply += String(d.text ?? "");
         update((m) => applyEvent(m, e));
       });
     } catch (err) {
@@ -123,6 +130,7 @@ export function ChatPane({
     } finally {
       update((m) => ({ ...m, pending: false }));
       setBusy(false);
+      speaker.speak(reply);
       inputRef.current?.focus();
     }
   }
@@ -232,6 +240,14 @@ export function ChatPane({
             placeholder="Type what you'd like to eat"
             className="max-h-40 min-h-11 flex-1 resize-none rounded-xl border border-steel-deep bg-paper px-4 py-2.5 focus:border-ink focus:outline-none"
           />
+          <MicButton
+            disabled={busy}
+            onError={setVoiceError}
+            onText={(text) => {
+              setInput((cur) => (cur.trim() ? `${cur.trim()} ${text}` : text));
+              inputRef.current?.focus();
+            }}
+          />
           <button
             type="submit"
             disabled={busy || !input.trim()}
@@ -240,7 +256,22 @@ export function ChatPane({
             Send
           </button>
         </div>
-        <div className="mx-auto mt-1.5 flex max-w-2xl justify-end">
+        {voiceError && (
+          <p role="alert" className="mx-auto mt-1.5 max-w-2xl text-xs text-chilli">
+            {voiceError}
+          </p>
+        )}
+        <div className="mx-auto mt-1.5 flex max-w-2xl justify-end gap-4">
+          {speaker.supported && (
+            <button
+              type="button"
+              onClick={speaker.toggle}
+              aria-pressed={speaker.on}
+              className="text-xs text-ink-soft hover:text-ink"
+            >
+              {speaker.on ? "Read replies aloud: on" : "Read replies aloud: off"}
+            </button>
+          )}
           <button type="button" onClick={newChat} className="text-xs text-ink-soft hover:text-ink">
             Start a new chat
           </button>

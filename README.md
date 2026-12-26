@@ -97,6 +97,9 @@ under ₹300 in 30 minutes", "paneer for two", "mujhe kuch meetha chahiye, 200 k
 - When there's a choice to make, Genie shows the options as buttons with price, rating, spice level, time
   and whether it fits your budget.
 - A cart panel updates live. After you order, the same panel tracks the order through each stage.
+- Tap the mic to speak instead of typing (English, Hindi or Hinglish). Gemini turns it into text in the
+  message box, and you press Send, so you always see what was heard. "Read replies aloud" speaks Genie's
+  answers with the browser's voice.
 - Genie shows the full order and places it only after you say yes ("yes", "haan", "kar do" also work). If the
   order is over your budget or above ₹2,000, it says so in the same message, and your one yes answers both.
 
@@ -206,5 +209,5 @@ cd web && npm run test:e2e      # Playwright smoke test (needs both servers runn
 
 ## Not built
 
-Voice, preference memory ("your usual"), group orders, and weather-based suggestions. The design has
+Real-time voice conversation (voice here is speak-then-send), preference memory ("your usual"), group orders, and weather-based suggestions. The design has
 room for them; the graded parts came first.

@@ -126,4 +126,12 @@ export const getCart = () => api<Cart>("/api/cart");
 export const listOrders = () => api<Order[]>("/api/orders");
 export const cancelOrder = (id: number) => api<Order>(`/api/orders/${id}/cancel`, { method: "POST" });
 
-export const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+/** Send one recorded clip to Gemini; returns the transcript. The body is the raw audio, typed by the recorder. */
+export const transcribe = (clip: Blob) =>
+  api<{ text: string }>("/agent/transcribe", {
+    method: "POST",
+    body: clip,
+    headers: { "Content-Type": clip.type || "audio/webm" },
+  }).then((r) => r.text);
+
+export const rupees =(n: number) => `₹${n.toLocaleString("en-IN")}`;
