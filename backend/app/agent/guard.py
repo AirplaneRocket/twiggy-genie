@@ -99,6 +99,12 @@ def _restaurant_choice(state: dict, dish_id: str) -> dict | None:
         return None
     if state.get("cart_restaurant") and state["cart_restaurant"] == dish["restaurant_id"]:
         return None
+    # "yes" to Genie's own suggestion of ONE place that has the dish is a choice of that place.
+    said = (state.get("last_genie_text") or "").lower()
+    if state.get("user_affirmed") and said:
+        named = [d for d in places.values() if d["restaurant"] and _short(d["restaurant"]) in said]
+        if len(named) == 1 and named[0]["restaurant_id"] == dish["restaurant_id"]:
+            return None
     options = " or ".join(f"{d['restaurant']} (Rs {d['price']})" for d in places.values())
     return {
         "isError": True,

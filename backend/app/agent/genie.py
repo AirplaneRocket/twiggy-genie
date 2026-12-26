@@ -46,6 +46,17 @@ def turn_state_delta(state: dict, text: str) -> dict:
             "last_user_text": text[:500]}
 
 
+def last_reply(events: list) -> str:
+    """Genie's most recent message in the session (the guard reads it to know what a bare "yes" answers)."""
+    for e in reversed(events or []):
+        if getattr(e, "author", "user") == "user" or not getattr(e, "content", None):
+            continue
+        texts = [p.text for p in e.content.parts or [] if getattr(p, "text", None) and not getattr(p, "thought", None)]
+        if texts:
+            return "".join(texts)
+    return ""
+
+
 def _rs(n: Any) -> str:
     return f"₹{n:,}" if isinstance(n, int) else f"₹{n}"
 
@@ -214,6 +225,7 @@ class Genie:
         _TOKENS[sess.id] = token
         yield {"type": "session", "session_id": sess.id}
         delta = turn_state_delta(dict(sess.state), text)
+        delta["last_genie_text"] = last_reply(getattr(sess, "events", []))[-1000:]
         msg = user_message(text)
         tr = EventTranslator()
         stalls = 0

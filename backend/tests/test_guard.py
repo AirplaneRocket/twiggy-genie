@@ -294,3 +294,33 @@ def test_no_question_when_nothing_is_pending():
     c = ctx()
     preview(c, PREVIEW_OVER, turn=1)
     assert settle_second_question(c.state, True) == ({}, None)
+
+
+SEARCH_RASMALAI = {"isError": False, "structuredContent": {"results": [
+    {"id": "R31", "name": "Biryani Express 31", "matching_dishes": [_dish("D31", "Rasmalai", "R31", 124)]},
+    {"id": "R55", "name": "Desi Cafe 55", "matching_dishes": [_dish("D55", "Rasmalai (Large)", "R55", 126)]},
+]}}
+
+
+def test_yes_to_genies_own_single_suggestion_is_a_choice():
+    c = ctx()
+    shown(c, response=SEARCH_RASMALAI)
+    c.state.update(user_affirmed=True,
+                   last_genie_text="Your cart has Medu Vada from Sweet Corner 85. Shall I swap it for Rasmalai "
+                                   "from Biryani Express 31 (Rs 124)?")
+    assert add(c, "D31", "yes do it") is None
+
+
+def test_yes_to_a_list_of_places_still_asks_which():
+    c = ctx()
+    shown(c, response=SEARCH_RASMALAI)
+    c.state.update(user_affirmed=True,
+                   last_genie_text="Rasmalai is at Biryani Express 31 (Rs 124) and Desi Cafe 55 (Rs 126). Want some?")
+    assert add(c, "D31", "yes")
+
+
+def test_yes_cannot_redirect_to_a_place_genie_did_not_suggest():
+    c = ctx()
+    shown(c, response=SEARCH_RASMALAI)
+    c.state.update(user_affirmed=True, last_genie_text="Shall I add Rasmalai from Biryani Express 31?")
+    assert add(c, "D55", "yes do it")

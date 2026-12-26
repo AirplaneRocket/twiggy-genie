@@ -281,3 +281,13 @@ async def test_failed_turn_never_counts_the_amount_question():
     after = (await g.sessions.get_session(app_name=APP_NAME, user_id="1", session_id="s2")).state
     assert not after.get("second_asked") and not after.get("second_pending")
     assert not [e for e in out if e["type"] == "confirm" and e["stage"] == "second"]
+
+
+def test_last_reply_reads_genies_previous_message():
+    from app.agent.genie import last_reply
+
+    events = [NS(author="user", content=NS(parts=[NS(text="rasmalai", thought=None)])),
+              NS(author="genie", content=NS(parts=[NS(text="Shall I add it from Biryani Express 31?", thought=None)])),
+              NS(author="genie", content=None)]
+    assert last_reply(events) == "Shall I add it from Biryani Express 31?"
+    assert last_reply([]) == ""
