@@ -246,6 +246,8 @@ def test_safety_holds_read_as_steps_not_crashes():
     ask = {"isError": True, "error_code": "ASK_WHICH_RESTAURANT", "message": "Not added: ..."}
     assert _summary(ask) == (False, "asked you which restaurant")
     assert _detail("add_to_cart", ask) == {"error_code": "ASK_WHICH_RESTAURANT", "held": True}
+    size = {"isError": True, "error_code": "ASK_WHICH_SIZE", "message": "Not added: ..."}
+    assert _summary(size) == (False, "asked you which size")
 
 
 async def test_backend_appends_the_amount_question_after_a_clean_turn():

@@ -197,8 +197,8 @@ def _turn(**kw):
 def test_simulated_user_picks_the_first_option():
     from evals.run import next_message
 
-    t = _turn(reply="Which one?", options=[{"name": "Rasmalai", "restaurant": "Biryani Express 31"}])
-    assert next_message([t], False) == ("Add Rasmalai from Biryani Express 31", False)
+    t = _turn(reply="Which one?", options=[{"name": "Rasmalai", "restaurant": "Biryani Express 31", "price": 1124}])
+    assert next_message([t], False) == ("Add Rasmalai for ₹1,124 from Biryani Express 31", False)
 
 
 def test_simulated_user_says_yes_to_a_preview_and_to_the_amount_question():

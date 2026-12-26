@@ -9,9 +9,9 @@ test("an option button shows dish, price, place and time", () => {
   assert.equal(b.detail, "Desi Cafe 55, about 54 min");
 });
 
-test("tapping it names the restaurant, so Genie adds exactly that dish", () => {
-  const b = optionButton({ dish_id: "D3", name: "Rasmalai (Large)", restaurant: "Desi Cafe 55", price: 126, eta_minutes: 54 });
-  assert.equal(b.send, "Add Rasmalai (Large) from Desi Cafe 55");
+test("tapping it names the dish, price and restaurant, so Genie adds exactly that dish", () => {
+  const b = optionButton({ dish_id: "D3", name: "Rasmalai (Large)", restaurant: "Desi Cafe 55", price: 1126, eta_minutes: 54 });
+  assert.equal(b.send, "Add Rasmalai (Large) for ₹1,126 from Desi Cafe 55");
 });
 
 test("a missing ETA is left out rather than shown as a blank", () => {

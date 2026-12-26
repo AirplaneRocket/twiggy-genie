@@ -7,7 +7,9 @@ preview and the preview is recent, and (5) for over-budget / high-value orders, 
 separate messages after the preview. Any cart change clears the preview.
 
 It also stops Genie from silently picking a restaurant: if the user saw a dish at several restaurants in an
-earlier message and names only the dish, add_to_cart is refused until they say which place.
+earlier message and names only the dish, add_to_cart is refused until they say which place. The same goes for
+sizes: if a dish comes in several sizes at that restaurant (Regular, Large, Combo...) and the user hasn't said
+which, add_to_cart is refused until they choose.
 """
 
 import re
@@ -127,6 +129,54 @@ def _restaurant_choice(state: dict, dish_id: str) -> dict | None:
     }
 
 
+def _size_label(name: str) -> str:
+    m = re.search(r"\(([^)]*)\)", name)
+    return m.group(1).strip().lower() if m else ""
+
+
+def _names_exactly(text: str, name: str) -> bool:
+    """True if text mentions this exact dish name, not just its base ("X" in "X (Large)" doesn't count)."""
+    return re.search(re.escape(name.lower()) + r"(?!\s*\()", text) is not None
+
+
+def _size_choice(state: dict, dish_id: str) -> dict | None:
+    seen = state.get("seen_dishes") or {}
+    dish = seen.get(dish_id)
+    if not dish:
+        return None
+    sizes = {i: d for i, d in seen.items() if d["restaurant_id"] == dish["restaurant_id"]
+             and _base(d["name"]) == _base(dish["name"]) and (d.get("safe") is True or i == dish_id)}
+    if len(sizes) < 2:
+        return None
+    turn = state.get("turn", 0)
+    text = (state.get("last_user_text") or "").lower()
+    if _LET_GENIE_CHOOSE.search(text):
+        return None
+    offered = state.get("offered_dishes") or {}
+
+    def price_ok(said: str, d: dict) -> bool:  # menus can list one name twice at different prices
+        twin = any(o["name"].lower() == d["name"].lower() and o["price"] != d["price"] for o in sizes.values())
+        return not twin or re.search(rf"(?<!\d){d['price']}(?!\d)", said.replace(",", "")) is not None
+
+    label = _size_label(dish["name"])
+    chose = bool(label and re.search(rf"\b{re.escape(label)}\b", text)) or (
+        dish_id in offered and offered[dish_id] < turn and _names_exactly(text, dish["name"]))
+    if chose and price_ok(text, dish):
+        return None  # named the size (or tapped one of the size buttons shown earlier)
+    said = (state.get("last_genie_text") or "").lower()
+    if said and [i for i, d in sizes.items() if _names_exactly(said, d["name"]) and price_ok(said, d)] == [dish_id]:
+        return None  # yes to Genie's suggestion of exactly this size
+    choices = ", ".join(f"{d['name']} (Rs {d['price']})" for d in sizes.values())
+    ids = ", ".join(f'"{i}"' for i in sizes)
+    return {
+        "isError": True,
+        "error_code": "ASK_WHICH_SIZE",
+        "message": f"Not added: {_base(dish['name']).title()} comes in more than one size here and the user didn't "
+                   f"say which ({choices}). Call show_options with [{ids}] so they can tap one, then ask ONE short "
+                   f"question: which size would they like? Add it after they choose.",
+    }
+
+
 def _block(reason: str, next_step: str | None = None) -> dict:
     return {
         "isError": True,
@@ -179,7 +229,8 @@ def _second_question(preview: dict) -> str:
 def before_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     state = tool_context.state
     if tool.name == "add_to_cart":
-        return _restaurant_choice(state, str(args.get("dish_id") or ""))
+        dish_id = str(args.get("dish_id") or "")
+        return _restaurant_choice(state, dish_id) or _size_choice(state, dish_id)
     if tool.name != "place_order":
         return None
     turn = state.get("turn", 0)

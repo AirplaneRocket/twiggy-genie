@@ -23,4 +23,5 @@ def show_options(dish_ids: list[str], tool_context: Any) -> dict:
     if not options:
         return {"error": "None of those dishes came from a search or menu in this chat, or they are not safe for the user "
                          "now. Search first, then show options using safe dish ids from the results."}
+    tool_context.state["offered_dishes"] = {o["dish_id"]: tool_context.state.get("turn", 0) for o in options}
     return {"options": options}

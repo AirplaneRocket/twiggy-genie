@@ -64,3 +64,10 @@ def test_unsafe_dish_from_a_menu_is_never_an_option():
                    {"id": "M2", "name": "Fruit Bowl", "restaurant_id": "R85", "price": 90, "safe_for_you": True}]}})
     assert [o["dish_id"] for o in show_options(["M1", "M2"], c)["options"]] == ["M2"]
     assert show_options(["M1"], c).get("error")
+
+
+def test_options_remember_what_the_user_was_offered_and_when():
+    c = ctx()
+    c.state["turn"] = 2
+    show_options(["D3", "D_FAKE"], c)
+    assert c.state["offered_dishes"] == {"D3": 2}

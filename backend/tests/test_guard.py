@@ -350,3 +350,107 @@ def test_reply_while_talking_about_one_restaurant_picks_it():
                    last_genie_text="At Tadka Cafe 73: Paneer Butter Masala Rs 409, Jeera Rice Rs 272. Add any?")
     assert add(c, "D73", "yes add paneer butter masala and rice") is None
     assert add(c, "D49", "yes add paneer butter masala and rice")  # not the place being discussed
+
+
+# ---------- size choice ----------
+
+MENU_SIZES = {"isError": False, "structuredContent": {
+    "restaurant": {"id": "R67", "name": "Dragon Hub 67", "eta_minutes": 50},
+    "dishes": [dict(_dish("S0", "Schezwan Fried Rice", "R67", 300), safe_for_you=True),
+               dict(_dish("S1", "Schezwan Fried Rice (Regular)", "R67", 272), safe_for_you=True),
+               dict(_dish("S2", "Schezwan Fried Rice (Large)", "R67", 409), safe_for_you=True),
+               dict(_dish("S3", "Schezwan Fried Rice (Combo)", "R67", 450), safe_for_you=False),
+               dict(_dish("E1", "Egg Fried Rice", "R67", 409), safe_for_you=True)]}}
+
+
+def menu(c, turn=1):
+    c.state["turn"] = turn
+    after_tool(tool("get_menu"), {}, c, MENU_SIZES)
+
+
+def test_dish_with_several_sizes_asks_which_size():
+    c = ctx()
+    menu(c)
+    r = add(c, "S1", "yes add schezwan fried rice")
+    assert r and r["error_code"] == "ASK_WHICH_SIZE"
+    assert "Schezwan Fried Rice (Regular) (Rs 272)" in r["message"] and "Schezwan Fried Rice (Large) (Rs 409)" in r["message"]
+    assert 'show_options with ["S0", "S1", "S2"]' in r["message"]  # the unsafe combo is not offered
+
+
+def test_sizes_seen_in_the_same_turn_still_ask():
+    c = ctx()
+    menu(c, turn=2)
+    assert add(c, "S0", "schezwan fried rice", turn=2)["error_code"] == "ASK_WHICH_SIZE"
+
+
+def test_naming_the_size_allows_the_add():
+    c = ctx()
+    menu(c)
+    assert add(c, "S2", "the large one please") is None
+    assert add(c, "S1", "large") is not None  # Genie picked a size the user did not ask for
+
+
+def test_letting_genie_choose_the_size_allows_the_add():
+    c = ctx()
+    menu(c)
+    assert add(c, "S1", "any size is fine") is None
+
+
+def test_tapping_an_offered_size_allows_the_add():
+    from app.agent.options import show_options
+    c = ctx()
+    menu(c)
+    c.state["turn"] = 2
+    show_options(["S0", "S1", "S2"], c)
+    assert add(c, "S0", "Add Schezwan Fried Rice from Dragon Hub 67", turn=3) is None
+
+
+def test_yes_to_genies_one_size_suggestion_allows_the_add():
+    c = ctx(last_genie_text="Shall I add Schezwan Fried Rice (Large) for Rs 409?")
+    menu(c)
+    assert add(c, "S2", "yes") is None
+    c.state["last_genie_text"] = "Schezwan Fried Rice (various sizes, from Rs 272). Anything else?"
+    assert add(c, "S1", "yes add schezwan fried rice") is not None
+
+
+def test_dish_with_one_size_is_added():
+    c = ctx()
+    menu(c)
+    assert add(c, "E1", "egg fried rice") is None
+
+
+MENU_TWINS = {"isError": False, "structuredContent": {
+    "restaurant": {"id": "R67", "name": "Dragon Hub 67", "eta_minutes": 50},
+    "dishes": [dict(_dish("T1", "Schezwan Fried Rice (Regular)", "R67", 341), safe_for_you=True),
+               dict(_dish("T2", "Schezwan Fried Rice (Regular)", "R67", 272), safe_for_you=True),
+               dict(_dish("T3", "Schezwan Fried Rice (Large)", "R67", 1409), safe_for_you=True)]}}
+
+
+def twins(c, turn=1):
+    c.state["turn"] = turn
+    after_tool(tool("get_menu"), {}, c, MENU_TWINS)
+
+
+def test_same_name_at_two_prices_needs_the_price():
+    c = ctx()
+    twins(c)
+    assert add(c, "T2", "regular please")["error_code"] == "ASK_WHICH_SIZE"
+    assert add(c, "T2", "the regular one for 272") is None
+    assert add(c, "T1", "the regular one for 272") is not None
+
+
+def test_tapped_button_with_price_picks_the_right_twin():
+    from app.agent.options import show_options
+    c = ctx()
+    twins(c)
+    c.state["turn"] = 2
+    show_options(["T1", "T2", "T3"], c)
+    assert add(c, "T2", "Add Schezwan Fried Rice (Regular) for ₹272 from Dragon Hub 67", turn=3) is None
+    assert add(c, "T1", "Add Schezwan Fried Rice (Regular) for ₹272 from Dragon Hub 67", turn=3) is not None
+    assert add(c, "T3", "Add Schezwan Fried Rice (Large) for ₹1,409 from Dragon Hub 67", turn=3) is None
+
+
+def test_genie_suggesting_one_twin_by_price_allows_yes():
+    c = ctx(last_genie_text="Shall I add Schezwan Fried Rice (Regular) for Rs 272?")
+    twins(c)
+    assert add(c, "T2", "yes") is None

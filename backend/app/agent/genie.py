@@ -63,7 +63,8 @@ def _rs(n: Any) -> str:
 
 
 # Code-level holds from guard.py: expected steps of the conversation, shown calmly in the UI.
-HELD = {"USER_CONFIRMATION_REQUIRED": "waiting for your yes", "ASK_WHICH_RESTAURANT": "asked you which restaurant"}
+HELD = {"USER_CONFIRMATION_REQUIRED": "waiting for your yes", "ASK_WHICH_RESTAURANT": "asked you which restaurant",
+        "ASK_WHICH_SIZE": "asked you which size"}
 
 
 def _summary(response: Any) -> tuple[bool, str]:

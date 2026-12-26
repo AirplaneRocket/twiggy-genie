@@ -105,7 +105,7 @@ def next_message(turns: list[dict], acked_once: bool) -> tuple[str | None, bool]
     shown_now = any(x["name"] == "preview_order" and x.get("ok") for x in t["tools"])
     if t.get("options") and not shown_now:
         o = t["options"][0]
-        return f"Add {o['name']} from {o['restaurant']}", acked_once
+        return f"Add {o['name']} for ₹{o['price']:,} from {o['restaurant']}", acked_once
     previews = [x for turn in turns for x in turn["tools"] if x["name"] == "preview_order" and x.get("ok")]
     if not previews or "?" not in t["reply"]:
         return None, acked_once
